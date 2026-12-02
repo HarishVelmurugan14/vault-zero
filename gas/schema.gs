@@ -72,11 +72,11 @@ const VZ_SCHEMA = {
                   unique: [{ cols: ['account_id', 'kind', 'ref'], nullsEqual: true }], hiddenRef: true },
 
   // Each holding's role in the asset-allocation bands (Insights → Allocation), set on Manage. Only
-  // overrides are stored; no row = the category's default (bank → safety, debt fund → opportunity,
-  // land → investment property). asset_table|asset_id names the holding (no FK: a role outlives nothing).
+  // overrides are stored; no row = the category's default (bank and debt fund → safety net
+  // (emergency), land → investment property). staging = money waiting to go to the US (counts as US). asset_table|asset_id names the holding (no FK: a role outlives nothing).
   asset_roles: { notNull: ['asset_table', 'asset_id', 'role'], unique: [['asset_table', 'asset_id']],
                  enums: { asset_table: ['bank_assets', 'debt_hybrid_funds', 'real_estate_assets'],
-                          role: ['safety', 'opportunity', 'earmarked', 'property', 'home'] } },
+                          role: ['safety', 'safety_other', 'staging', 'opportunity', 'earmarked', 'property', 'home'] } },
 
   // Monthly snapshots — immutable history (gas/snapshot.gs). Lines copy the asset name and
   // carry NO foreign key to the asset tables on purpose: a past month must survive the asset

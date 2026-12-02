@@ -276,10 +276,12 @@ const HIDDEN = {
 const ROLES = {
   rows: {},          // "table|id" → { id, role }
   _loaded: false,
-  DEFAULTS: { bank_assets: 'safety', debt_hybrid_funds: 'opportunity', real_estate_assets: 'property' },
+  DEFAULTS: { bank_assets: 'safety', debt_hybrid_funds: 'safety', real_estate_assets: 'property' },
   CHOICES: {
-    bank_assets:        [['safety', 'Safety net'], ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
-    debt_hybrid_funds:  [['safety', 'Safety net'], ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
+    bank_assets:        [['safety', 'Safety net · emergency'], ['safety_other', 'Safety net · other'], ['staging', 'US staging'],
+                         ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
+    debt_hybrid_funds:  [['safety', 'Safety net · emergency'], ['safety_other', 'Safety net · other'], ['staging', 'US staging'],
+                         ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
     real_estate_assets: [['property', 'Investment property'], ['earmarked', 'Earmarked goal'], ['home', 'Self-occupied home']],
   },
 
@@ -288,7 +290,7 @@ const ROLES = {
     let rows = [];
     try { rows = (await API.get('asset_roles', { limit: 5000 })).rows || []; } catch (_) {}
     this.rows = {};
-    rows.forEach(r => { this.rows[`${r.asset_table}|${r.asset_id}`] = { id: r.id, role: String(r.role) }; });
+    rows.forEach(r => { this.rows[`${r.asset_table}|${r.asset_id}`] = { id: r.id, role: String(r.role), earmarked: parseFloat(r.earmarked) || 0 }; });
     this._loaded = true;
   },
 
@@ -298,18 +300,25 @@ const ROLES = {
     return r ? r.role : (this.DEFAULTS[table] || '');
   },
 
-  // Back to the default deletes the row; anything else inserts or updates it.
-  async set(table, id, role) {
+  // ₹ of the holding set aside for a goal (0 = none); the rest takes its role.
+  earmarked(table, id) {
+    const r = this.rows[`${table}|${id}`];
+    return r ? r.earmarked || 0 : 0;
+  },
+
+  // Back to the default with nothing earmarked deletes the row; anything else inserts or updates it.
+  async set(table, id, role, earmarked = this.earmarked(table, id)) {
     const key = `${table}|${id}`, cur = this.rows[key];
-    if (role === this.DEFAULTS[table]) {
+    const amt = earmarked > 0 ? Math.round(earmarked * 100) / 100 : 0;
+    if (role === this.DEFAULTS[table] && !amt) {
       if (cur) await API.delete('asset_roles', cur.id);
       delete this.rows[key];
     } else if (cur) {
-      await API.update('asset_roles', cur.id, { role });
-      cur.role = role;
+      await API.update('asset_roles', cur.id, { role, earmarked: amt || '' });
+      cur.role = role; cur.earmarked = amt;
     } else {
-      const r = await API.insert('asset_roles', { asset_table: table, asset_id: id, role });
-      this.rows[key] = { id: r.id, role };
+      const r = await API.insert('asset_roles', { asset_table: table, asset_id: id, role, earmarked: amt || '' });
+      this.rows[key] = { id: r.id, role, earmarked: amt };
     }
   },
 };

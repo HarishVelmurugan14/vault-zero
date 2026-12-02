@@ -760,7 +760,7 @@ function testAllocation() {
   const holdings = [
     H('bank_assets', 7, 0, 'Axis', 300000), H('epf_assets', 6, 0, 'EPF', 900000),
     H('real_estate_assets', 4, 401, 'Land A', 1000000), H('real_estate_assets', 4, 401, 'Plot 15', 500000, 'earmarked'),
-    H('debt_hybrid_funds', 5, 503, 'Kotak Arbitrage', 200000), H('debt_hybrid_funds', 5, 501, 'Marriage liquid', 100000, 'earmarked'),
+    H('debt_hybrid_funds', 5, 503, 'Kotak Arbitrage', 200000, 'opportunity'), H('debt_hybrid_funds', 5, 501, 'Marriage liquid', 100000, 'earmarked'),
     H('equity_funds', 1, 104, 'Parag Parikh Flexi Cap Fund', 400000), H('equity_funds', 1, 106, 'Navi Nifty 50 Index Fund', 300000),
     H('equity_funds', 1, 102, 'Edelweiss Mid Cap Fund', 250000), H('equity_funds', 1, 103, 'Tata Small Cap Fund', 100000),
     H('equity_funds', 1, 105, 'Quant ELSS Tax Saver', 50000),
@@ -783,6 +783,14 @@ function testAllocation() {
   check(!cap('usForeign').breached && near(cap('usForeign').pct, (150000 + 60000) / 1830000 * 100), 'allocation: US + PPFAS foreign cap');
   check(cap('liquid').breached && near(a.totals.idle, 0), 'allocation: liquid cap; staging cash within one wire is not idle');
   check(cap('equity').breached && cap('equity').milestone, 'allocation: equity milestone tracked');
+  const b = E.computeAllocation(holdings.concat([H('debt_hybrid_funds', 5, 502, 'ICICI Ultra Short', 50000, 'staging'),
+    H('debt_hybrid_funds', 5, 501, 'Axis Liquid', 70000), H('bank_assets', 7, 0, 'Spare', 20000, 'safety_other'),
+    Object.assign(H('debt_hybrid_funds', 5, 502, 'Kotak Ultra Short', 90000, 'safety_other'), { earmarked: 60000 })]),
+    { bands: run('ALLOC_BANDS'), mixes, lastWire: 100000 });
+  check(near(b.investable.find(r => r.key === 'us').value, 240000) && near(b.totals.usCash, 90000), 'allocation: a fund marked US staging counts in US equity as staging');
+  check(b.earmarked.some(e => e.name === 'Kotak Ultra Short (part)' && near(e.value, 60000)), 'allocation: a partly earmarked holding — the ₹ part is left out');
+  check(near(b.networth.find(r => r.key === 'safety').value, 420000) && near(b.totals.emergency, 370000),
+    'allocation: debt funds are safety net by default; the ₹ floor checks only the emergency part');
   check(E.allocStatus(21, { min: 10, opt: 20, max: 30 }) === 'within' && E.allocStatus(41, { min: 10, opt: 20, max: 30 }) === 'sell'
     && E.allocStatus(35, { min: 10, opt: 20, max: 30 }) === 'above' && E.allocStatus(5, { min: 10, opt: 20, max: 30 }) === 'below',
     'allocation: below / within / above / beyond the sell line (max + (max − opt))');

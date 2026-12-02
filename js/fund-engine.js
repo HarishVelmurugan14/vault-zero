@@ -1575,13 +1575,17 @@ function taxElssFreeFrom(pos, buyD) {
 // The row a holding counts in: 'realestate' | 'epf' | 'safety' | 'opportunity' | 'indian' | 'us' |
 // 'metals' | 'crypto' | 'earmarked' | 'home' (outside the table) | '' (not part of it).
 //   h: { table, cat, role }  role: from Manage (ROLES), '' = the category's default
+// Bank and debt / hybrid funds: safety net by default (the emergency part, which the ₹ floor
+// checks), or safety_other (in the safety net, not emergency), staging (money waiting to go to
+// the US — counts in US equity), opportunity, earmarked.
 function allocRowOf(h) {
   const cat = Number(h.cat);
   if (h.table === 'real_estate_assets') return h.role === 'earmarked' || h.role === 'home' ? h.role : 'realestate';
   if (h.table === 'epf_assets') return 'epf';
   if (h.table === 'bank_assets' || h.table === 'debt_hybrid_funds') {
-    if (h.role === 'safety' || h.role === 'opportunity' || h.role === 'earmarked') return h.role;
-    return h.table === 'bank_assets' ? 'safety' : 'opportunity';
+    if (h.role === 'opportunity' || h.role === 'earmarked') return h.role;
+    if (h.role === 'staging') return 'us';
+    return 'safety';
   }
   if (cat === 1 || cat === 2) return 'indian';
   if (cat === 3) return 'us';                                          // holdings and uninvested cash (staging)
@@ -1619,7 +1623,8 @@ function allocStatus(pct, band) {
   return 'within';
 }
 
-// holdings: [{ key, table, cat, sub, name, value (₹), role, metal ('gold' | 'silver' | '') }]
+// holdings: [{ key, table, cat, sub, name, value (₹), role, earmarked (₹ of it set aside for a goal),
+//              metal ('gold' | 'silver' | '') }] — the earmarked part is left out, the rest takes the role
 //   (uninvested US cash: table 'us_cash', cat 3)
 // opts: { bands (ALLOC_BANDS), mixes (FUND_CAP_MIX), lastWire (₹ of the latest wire, for the
 //         staging exemption) }
@@ -1630,17 +1635,21 @@ function computeAllocation(holdings, opts) {
   const B = opts.bands;
   const sum = {}, earmarked = [], unsplit = [], elss = { value: 0, names: [] };
   const add = (k, v) => { sum[k] = (sum[k] || 0) + v; };
-  let foreign = 0, usCash = 0;
+  let foreign = 0, usCash = 0, emergency = 0;
   const cap = { large: 0, mid: 0, small: 0 }, metal = { gold: 0, silver: 0 };
   const funds = [];
   (holdings || []).forEach(h => {
-    const v = Number(h.value) || 0;
+    let v = Number(h.value) || 0;
     if (!(Math.abs(v) > 0.005)) return;
     const row = allocRowOf(h);
+    const part = row && row !== 'earmarked' && row !== 'home' ? Math.min(Math.max(Number(h.earmarked) || 0, 0), Math.max(v, 0)) : 0;
+    if (part > 0.005) { earmarked.push({ name: h.name + ' (part)', value: part }); v -= part; }
+    if (!(Math.abs(v) > 0.005)) return;
     if (!row || row === 'home') return;
     if (row === 'earmarked') { earmarked.push({ name: h.name, value: v }); return; }
     add(row, v);
-    if (h.table === 'us_cash') usCash += v;
+    if (h.table === 'us_cash' || h.role === 'staging') usCash += v;            // staging: uninvested USD + money on its way
+    if (row === 'safety' && h.role !== 'safety_other') emergency += v;
     if (row === 'metals') metal[h.metal === 'silver' ? 'silver' : 'gold'] += v;
     if (row === 'indian') {
       funds.push({ name: h.name, value: v });
@@ -1662,7 +1671,7 @@ function computeAllocation(holdings, opts) {
   const floor = Math.max(B.safetyFloor || 0, (B.monthlyEssentials || 0) * 6);
   const nw = rows(B.networth, k => (k === 'investable' ? investable : g(k)), networth);
   const safety = nw.find(r => r.key === 'safety');
-  if (safety) safety.status = safety.value < floor ? 'below' : 'within';      // ₹ floor; opt / max are tracking only
+  if (safety && emergency < floor) safety.status = 'below';                 // the emergency part is under its ₹ floor
   // Caps
   const usHeld = g('us') - usCash;
   const idle = Math.max(0, usCash - (opts.lastWire || 0));                   // staging exempt up to one wire cycle
@@ -1680,7 +1689,7 @@ function computeAllocation(holdings, opts) {
       pct: pctOf(g('indian') + usHeld, financial), detail: '', milestone: true },
   ].map(c => Object.assign(c, { breached: c.pct === null ? false : (c.kind === 'max' ? c.pct > c.limit + 1e-9 : c.pct < c.limit - 1e-9) }));
   return {
-    totals: { networth, investable, domestic, metals, foreign, usCash, idle, earmarked: earmarked.reduce((x, e) => x + e.value, 0) },
+    totals: { networth, investable, domestic, metals, foreign, usCash, idle, emergency, earmarked: earmarked.reduce((x, e) => x + e.value, 0) },
     networth: nw,
     investable: rows(B.investable, g, investable),
     cap: rows(B.cap, k => cap[k], domestic),

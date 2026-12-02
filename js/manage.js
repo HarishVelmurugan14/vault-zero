@@ -125,8 +125,42 @@ function appendAssetRow(box, cat, a, redraw) {
   const row = makeManageRow(name, 'asset', HIDDEN.isAsset(a._table, a.id),
     async () => { await toggleHidden('asset', key, name, !HIDDEN.isAsset(a._table, a.id)); redraw(); });
   const choices = ROLES.CHOICES[a._table];
-  if (choices) row.querySelector('.manage-actions').prepend(makeRolePicker(a._table, a.id, name, choices));
+  if (choices) {
+    const actions = row.querySelector('.manage-actions');
+    if (a._table !== 'real_estate_assets') actions.prepend(makeEarmarkInput(a._table, a.id, name));
+    actions.prepend(makeRolePicker(a._table, a.id, name, choices));
+  }
   box.appendChild(row);
+}
+
+// ₹ of a bank account / debt fund set aside for a goal: kept out of the bands; the rest keeps its role.
+function makeEarmarkInput(table, id, name) {
+  const inp = document.createElement('input');
+  inp.type = 'number';
+  inp.min = '0';
+  inp.step = '1';
+  inp.inputMode = 'numeric';
+  inp.className = 'manage-earmark';
+  inp.placeholder = '₹ earmarked';
+  inp.title = 'Part of this set aside for a goal (₹) — left out of the allocation bands';
+  inp.setAttribute('aria-label', `₹ of ${name} earmarked for a goal`);
+  const v = ROLES.earmarked(table, id);
+  if (v) inp.value = v;
+  inp.addEventListener('change', async () => {
+    const amt = parseFloat(inp.value) || 0;
+    if (amt < 0) { showToast('Enter an amount of 0 or more', 'error'); return; }
+    inp.disabled = true;
+    try {
+      await ROLES.set(table, id, ROLES.get(table, id), amt);
+      showToast(amt ? `₹${Math.round(amt).toLocaleString('en-IN')} earmarked` : 'Nothing earmarked');
+    } catch (e) {
+      inp.value = ROLES.earmarked(table, id) || '';
+      showToast('Failed: ' + e.message + (/asset_roles|earmarked/.test(e.message) ? ' — run ensureAssetRolesSheet() in Apps Script' : ''), 'error');
+    } finally {
+      inp.disabled = false;
+    }
+  });
+  return inp;
 }
 
 // Its role in the allocation bands (Insights → Allocation): bank accounts, debt funds, land.

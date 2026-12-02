@@ -2187,3 +2187,5 @@ body::before {
 .alloc-now.negative { background: var(--negative); }
 td.alloc-warn, .alloc-warn b { color: var(--warning); }
 .manage-role { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); max-width: 150px; }
+.manage-earmark { font: inherit; font-size: 12px; width: 110px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); }
+.manage-actions:has(.manage-role) { flex-wrap: wrap; justify-content: flex-end; flex-shrink: 1; }

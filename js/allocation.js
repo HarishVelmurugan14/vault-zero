@@ -21,7 +21,8 @@ function buildAllocHoldings(rawData) {
     .map(p => ({ p, r: computePositionPnL(p, today) })).filter(x => x.r.open)
     .map(({ p, r }) => {
       const table = p.key.split('|')[0], id = p.key.slice(table.length + 1);
-      return { key: p.key, table, cat: p.cat, sub: p.sub, name: p.name, value: r.value, role: ROLES.get(table, id), metal: p.metal };
+      return { key: p.key, table, cat: p.cat, sub: p.sub, name: p.name, value: r.value, role: ROLES.get(table, id),
+               earmarked: ROLES.earmarked(table, id), metal: p.metal };
     });
   (rawData || []).forEach(entry => {
     const { stream } = entry;
@@ -31,7 +32,8 @@ function buildAllocHoldings(rawData) {
         .forEach(a => {
           const b = staticBalanceOf(stream, a, entry.allTxns || entry.txns, entry.allTxns);
           out.push({ key: stream.assetTable + '|' + a.id, table: stream.assetTable, cat: entry.catId, sub: Number(a.subcategory_id) || 0,
-                     name: String(a[stream.assetNameCol] || a.id), value: b.value, role: ROLES.get(stream.assetTable, a.id), metal: '' });
+                     name: String(a[stream.assetNameCol] || a.id), value: b.value, role: ROLES.get(stream.assetTable, a.id),
+                     earmarked: ROLES.earmarked(stream.assetTable, a.id), metal: '' });
         });
     }
     if (stream.usEquity) {                                              // uninvested USD (staging)
@@ -66,7 +68,7 @@ function allocReviewHoldings(snap) {
   const holdings = snap.rows.filter(r => r[0] === mi).map(r => {
     const a = snap.assets[r[1]] || {};
     return { key: a.t + '|' + a.id, table: a.t, cat: Number(r[5]), sub: Number(r[6]) || 0, name: a.n || '', value: Number(r[3]) || 0,
-             role: ROLES.get(a.t, a.id), metal: /silver/i.test(a.n || '') ? 'silver' : 'gold' };
+             role: ROLES.get(a.t, a.id), earmarked: ROLES.earmarked(a.t, a.id), metal: /silver/i.test(a.n || '') ? 'silver' : 'gold' };
   });
   return { month: months[mi].d.slice(0, 7), d: months[mi].d, holdings };
 }
@@ -133,14 +135,20 @@ function buildAllocNetworth(a) {
   const rows = a.networth.map(r => {
     let rule = `${ALLOC_STATUS[r.status]} — glide path, no trades`;
     if (r.key === 'realestate') rule += '; new money into real estate stays 0%';
-    if (r.key === 'safety') rule = (r.status === 'below' ? `Below the ${fmtRupees(a.floor)} floor` : `Above the ${fmtRupees(a.floor)} floor`) + ' — Opt and Max are tracking only';
+    if (r.key === 'safety') {
+      const em = a.totals.emergency;
+      rule = em < a.floor ? `Emergency part ${fmtRupees(em)} is below the ${fmtRupees(a.floor)} floor`
+        : `Emergency part ${fmtRupees(em)} is above the ${fmtRupees(a.floor)} floor; whole safety net ${ALLOC_STATUS[allocStatus(r.pct, r)].toLowerCase()}`;
+      rule += ' — glide path, no trades';
+    }
     return buildAllocRow(r, rule);
   });
   const ear = a.earmarked.length
     ? `Earmarked goals, left out (₹ only): ${a.earmarked.map(e => `${snapEsc(attrShort(e.name, 30))} ${fmtRupees(e.value)}`).join(', ')}.` : 'No holding is marked as an earmarked goal.';
   return fsCard(`Net worth layer · ${fmtRupees(a.totals.networth)}`, `
     ${buildAllocTable(rows)}
-    <div class="fs-foot">Net worth = real estate + EPF + safety net + investable, at today's values. ${ear}
+    <div class="fs-foot">Net worth = real estate + EPF + safety net + investable, at today's values. Safety net = bank balances and
+      debt & hybrid funds that are not earmarked, US staging or the opportunity fund; the ₹ floor checks only its emergency part. ${ear}
       A self-occupied home is outside the table. Safety-net floor = the higher of ${fmtRupees(B.safetyFloor)} and 6 months of essential
       expenses${B.monthlyEssentials ? ` (${fmtRupees(B.monthlyEssentials)} a month)` : ' (not set yet)'}.</div>`, '', 'alloc_networth');
 }
@@ -157,7 +165,7 @@ function buildAllocInvestable(a) {
     (${fmtRupees(a.totals.foreign)}) count as international and cash as neither.`];
   if (a.elss.value > 0) notes.push(`Legacy ELSS left out of the split (run-off): ${fmtRupees(a.elss.value)}.`);
   if (a.unsplit.length) notes.push(`No cap mix on record, not split: ${a.unsplit.map(n => attrShort(n, 30)).join(', ')}.`);
-  notes.push(`US equity includes ${fmtRupees(a.totals.usCash)} of uninvested USD (staging). Gold / silver are % of metals.`);
+  notes.push(`US equity includes ${fmtRupees(a.totals.usCash)} of staging (uninvested USD and funds marked US staging on Manage). Gold / silver are % of metals.`);
   return fsCard(`Investable layer · ${fmtRupees(a.totals.investable)}`, `
     ${buildAllocTable(rows)}
     <div class="fs-foot">${snapEsc(notes.join(' '))}</div>`, '', 'alloc_investable');

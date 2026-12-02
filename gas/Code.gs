@@ -447,14 +447,23 @@ function migrateAddAccounts() {
   Logger.log('Accounts migration complete.');
 }
 
-const ASSET_ROLES_HEADERS = ['id', 'asset_table', 'asset_id', 'role', 'created_at'];
+// earmarked = ₹ of the holding set aside for a goal (left out of the bands); the rest takes `role`.
+const ASSET_ROLES_HEADERS = ['id', 'asset_table', 'asset_id', 'role', 'earmarked', 'created_at'];
 
-// Surgical: create ONLY the asset_roles tab (allocation roles set on Manage). Run once.
+// Surgical: create ONLY the asset_roles tab (allocation roles set on Manage), or add the columns
+// a later version needs to the one there. Safe to run again.
 function ensureAssetRolesSheet() {
   const ss = getSpreadsheet();
   let sh = ss.getSheetByName('asset_roles');
   if (!sh) sh = ss.insertSheet('asset_roles');
-  if (sh.getLastRow() === 0) sh.appendRow(ASSET_ROLES_HEADERS);
+  if (sh.getLastRow() === 0) { sh.appendRow(ASSET_ROLES_HEADERS); Logger.log('asset_roles: created'); return; }
+  const have = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
+  ASSET_ROLES_HEADERS.filter(h => have.indexOf(h) < 0).forEach(h => {
+    const at = have.indexOf('created_at');
+    if (at >= 0) { sh.insertColumnBefore(at + 1); sh.getRange(1, at + 1).setValue(h); have.splice(at, 0, h); }
+    else { sh.getRange(1, have.length + 1).setValue(h); have.push(h); }
+    Logger.log('asset_roles: column ' + h + ' added');
+  });
   Logger.log('asset_roles: ready');
 }
 

@@ -77,7 +77,7 @@ const ALLOC_BANDS = {
   networth: [
     { key: 'realestate', label: 'Real estate (investment property)', min: 0, opt: 10, max: 20 },
     { key: 'epf',        label: 'EPF (fixed income)',                min: 10, opt: 20, max: 30 },
-    { key: 'safety',     label: 'Safety net (emergency)',            min: null, opt: 5, max: 10 },
+    { key: 'safety',     label: 'Safety net (emergency + debt & hybrid + bank)', min: null, opt: 5, max: 10 },
     { key: 'investable', label: 'Investable',                        min: 50, opt: 65, max: 85 },
   ],
   investable: [
@@ -97,7 +97,7 @@ const ALLOC_BANDS = {
     { key: 'silver', label: 'Silver', min: 10, opt: 20, max: 35 },
   ],
   caps: { singleScheme: 35, usForeign: 18, liquid: 25, equityMin: 55 },
-  safetyFloor: 300000,          // ₹: Axis ≥ ₹50k + Kotak tier-2 ₹2.5L
+  safetyFloor: 300000,          // ₹, for the EMERGENCY part (Axis ≥ ₹50k + Kotak tier-2 ₹2.5L); Opt / Max cover the whole safety net
   monthlyEssentials: 0,         // ₹ a month; set it and the floor becomes the higher of ₹3L and 6 months of it
   crypto: { trimAbove: 5, trimTo: '2–3%' },
   reviewMonth: 12,              // December

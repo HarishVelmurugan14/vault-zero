@@ -142,8 +142,8 @@ const GUIDE = {
   alloc_networth: {
     title: 'Allocation · net worth layer',
     what: 'Your whole net worth split into real estate, EPF, safety net and investable money, each against the band you set (Min · Opt · Max).',
-    how: 'Today\'s values: market holdings at their price, EPF and bank at their balance, land at your latest price. Roles from Manage decide whether a bank account or debt fund is safety net, opportunity fund or an earmarked goal; earmarked money and a self-occupied home are left out. % = the row ÷ net worth.',
-    read: 'The bar shades your Min–Max band; the line inside it is Opt, the further line the sell line (Max + (Max − Opt)), the dot is today. This layer is a glide path: your rule makes no trades from it. The safety net is checked against its ₹ floor; its Opt and Max are tracking only.',
+    how: 'Today\'s values: market holdings at their price, EPF and bank at their balance, land at your latest price. Bank balances and debt & hybrid funds count in the safety net unless Manage marks them US staging (counts as US equity), opportunity fund or an earmarked goal; earmarked money and a self-occupied home are left out. % = the row ÷ net worth.',
+    read: 'The bar shades your Min–Max band; the line inside it is Opt, the further line the sell line (Max + (Max − Opt)), the dot is today. This layer is a glide path: your rule makes no trades from it. The ₹ floor checks only the emergency part of the safety net; Opt and Max cover all of it.',
   },
   alloc_investable: {
     title: 'Allocation · investable layer',
