@@ -69,6 +69,55 @@ const MANDATE = {
   },
 };
 
+// Asset-allocation bands — the December cold-state review (Insights → Allocation). Each band is
+// % of its layer's base: net worth, investable, Indian equity (domestic, rescaled) or metals.
+// The sell line of a band = max + (max − opt). Roles of bank accounts / debt funds / land are set
+// on Manage (ROLES in js/api.js); earmarked goal money and a self-occupied home stay out.
+const ALLOC_BANDS = {
+  networth: [
+    { key: 'realestate', label: 'Real estate (investment property)', min: 0, opt: 10, max: 20 },
+    { key: 'epf',        label: 'EPF (fixed income)',                min: 10, opt: 20, max: 30 },
+    { key: 'safety',     label: 'Safety net (emergency)',            min: null, opt: 5, max: 10 },
+    { key: 'investable', label: 'Investable',                        min: 50, opt: 65, max: 85 },
+  ],
+  investable: [
+    { key: 'indian',      label: 'Indian EQ MF',               min: 66, opt: 74, max: 80 },
+    { key: 'us',          label: 'US equity (incl. staging)',  min: 4,  opt: 7,  max: 11 },
+    { key: 'metals',      label: 'Precious metals',            min: 8,  opt: 12, max: 16 },
+    { key: 'crypto',      label: 'Crypto',                     min: 0,  opt: 2,  max: 5 },
+    { key: 'opportunity', label: 'Opportunity fund',           min: 2,  opt: 5,  max: 8 },
+  ],
+  cap: [                                                        // of domestic Indian equity, rescaled
+    { key: 'large', label: 'Large', min: 47, opt: 53, max: 59 },
+    { key: 'mid',   label: 'Mid',   min: 26, opt: 31, max: 36 },
+    { key: 'small', label: 'Small', min: 12, opt: 16, max: 20 },
+  ],
+  metal: [                                                      // of precious metals (normal-band 80:20)
+    { key: 'gold',   label: 'Gold',   min: 65, opt: 80, max: 90 },
+    { key: 'silver', label: 'Silver', min: 10, opt: 20, max: 35 },
+  ],
+  caps: { singleScheme: 35, usForeign: 18, liquid: 25, equityMin: 55 },
+  safetyFloor: 300000,          // ₹: Axis ≥ ₹50k + Kotak tier-2 ₹2.5L
+  monthlyEssentials: 0,         // ₹ a month; set it and the floor becomes the higher of ₹3L and 6 months of it
+  crypto: { trimAbove: 5, trimTo: '2–3%' },
+  reviewMonth: 12,              // December
+};
+
+// Market-cap mix of each Indian equity fund, % of its assets (the rest is cash / debt). From the
+// AMC factsheets — update at each December review. A fund not listed is split by its
+// subcategory (Large / Mid / Small Cap = 100% that bucket; a Nifty 50 index fund = Large).
+const FUND_CAP_MIX = [
+  // AMC factsheet, 31 Oct 2026 (domestic split; REITs / InvITs counted in it). Cash / debt / arbitrage 8.78%.
+  { label: 'Parag Parikh Flexi Cap', match: /parag parikh flexi|ppfas flexi/i, large: 67.22, mid: 8.43, small: 5.50, foreign: 10.07, asOf: '2026-10' },
+  // Aggregator (mysiponline), 31 Oct 2026 — NOT the AMFI buckets; the AMC factsheet could not be read. Cash 2.15%.
+  { label: 'Edelweiss Mid Cap', match: /edelweiss mid ?cap/i, large: 12.58, mid: 65.84, small: 19.13, foreign: 0, asOf: '2026-10' },
+  // AMC factsheet split of equity (0 / 7.30 / 92.70) × equity 91.37% (aggregator), 31 Oct 2026.
+  { label: 'Tata Small Cap', match: /tata small ?cap/i, large: 0, mid: 6.67, small: 84.70, foreign: 0, asOf: '2026-10' },
+  // AMC product note split of equity (16 / 13 / 71) × equity 97.37% (aggregator), 31 Oct 2026.
+  { label: 'Nippon India Small Cap', match: /nippon india small ?cap/i, large: 15.6, mid: 12.7, small: 69.1, foreign: 0, asOf: '2026-10' },
+  // Navi Nifty 50 Index: no entry — an index fund on the Nifty 50 is 100% large (its subcategory rule).
+];
+
 // Total-return benchmark series (stored in the benchmark_prices sheet under these keys by
 // gas/snapshot.gs). Each is an index-fund / ETF / FoF NAV or a dividend-adjusted close, in INR.
 const BENCHMARKS = {

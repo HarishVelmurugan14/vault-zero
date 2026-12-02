@@ -517,6 +517,7 @@ const INSIGHT_TABS = [
   { id: 'trends',      label: 'Trends' },
   { id: 'attribution', label: 'Attribution' },
   { id: 'positions',   label: 'Positions' },
+  { id: 'allocation',  label: 'Allocation' },
   { id: 'funds',       label: 'Funds' },
   { id: 'tax',         label: 'Tax' },
   { id: 'networth',    label: 'Net worth' },
@@ -594,6 +595,7 @@ function renderInsightsTab(container, agg, filtered, rawData) {
   if (tab === 'trends') { renderTrendsTab(container); return; }   // js/trends.js — holdings vs own benchmark
   if (tab === 'attribution') { renderAttributionTab(container); return; }   // js/attribution.js — same data
   if (tab === 'positions') { renderPositionsTab(container, rawData); return; }   // js/positions.js — + transactions
+  if (tab === 'allocation') { renderAllocationTab(container, rawData); return; }   // js/allocation.js — your bands
   if (tab === 'tax') { renderTaxTab(container, rawData); return; }   // js/tax.js — FIFO lots, current rules
   if (tab === 'guide') { renderGuideTab(container); return; }   // js/guide.js — what every number means
 

@@ -14,7 +14,7 @@ async function renderManage() {
     const btn = document.createElement('button');
     btn.className = 'btn-outline btn-sm';
     btn.textContent = '↻ Refresh';
-    btn.addEventListener('click', () => { _manageData = null; HIDDEN._loaded = false; renderManage(); });
+    btn.addEventListener('click', () => { _manageData = null; HIDDEN._loaded = false; ROLES._loaded = false; renderManage(); });
     header.appendChild(h2);
     header.appendChild(btn);
   }
@@ -26,6 +26,7 @@ async function renderManage() {
     setMsg('Loading accounts…');
     await ACCOUNTS.load();
     await HIDDEN.load();
+    await ROLES.load();
     if (!_manageData) {
       setMsg('Fetching holdings…');
       _manageData = await fetchManageData();
@@ -121,8 +122,34 @@ function appendAssetRow(box, cat, a, redraw) {
   const name    = a[nameCol] || a.name || a.fund_name || a.company_name || a.account_name || ('#' + a.id);
   const key     = HIDDEN.assetKey(a._table, a.id);
 
-  box.appendChild(makeManageRow(name, 'asset', HIDDEN.isAsset(a._table, a.id),
-    async () => { await toggleHidden('asset', key, name, !HIDDEN.isAsset(a._table, a.id)); redraw(); }));
+  const row = makeManageRow(name, 'asset', HIDDEN.isAsset(a._table, a.id),
+    async () => { await toggleHidden('asset', key, name, !HIDDEN.isAsset(a._table, a.id)); redraw(); });
+  const choices = ROLES.CHOICES[a._table];
+  if (choices) row.querySelector('.manage-actions').prepend(makeRolePicker(a._table, a.id, name, choices));
+  box.appendChild(row);
+}
+
+// Its role in the allocation bands (Insights → Allocation): bank accounts, debt funds, land.
+function makeRolePicker(table, id, name, choices) {
+  const sel = document.createElement('select');
+  sel.className = 'manage-role';
+  sel.setAttribute('aria-label', `Allocation role of ${name}`);
+  sel.innerHTML = choices.map(([v, l]) => `<option value="${v}">${l}</option>`).join('');
+  sel.value = ROLES.get(table, id);
+  sel.addEventListener('change', async () => {
+    const prev = ROLES.get(table, id);
+    sel.disabled = true;
+    try {
+      await ROLES.set(table, id, sel.value);
+      showToast('Role saved');
+    } catch (e) {
+      sel.value = prev;
+      showToast('Failed: ' + e.message + (/asset_roles/.test(e.message) ? ' — run ensureAssetRolesSheet() in Apps Script' : ''), 'error');
+    } finally {
+      sel.disabled = false;
+    }
+  });
+  return sel;
 }
 
 function makeManageRow(label, level, hidden, onToggle, onDelete) {

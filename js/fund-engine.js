@@ -1567,6 +1567,129 @@ function taxElssFreeFrom(pos, buyD) {
 }
 
 
+// ── Allocation bands ──────────────────────────────────────────────────────────
+// The December cold-state review (ALLOC_BANDS in js/data.js): every holding into its row of the
+// net-worth and investable layers, Indian equity split large / mid / small (domestic, rescaled),
+// metals split gold / silver, the four caps — each against your own band and rule.
+
+// The row a holding counts in: 'realestate' | 'epf' | 'safety' | 'opportunity' | 'indian' | 'us' |
+// 'metals' | 'crypto' | 'earmarked' | 'home' (outside the table) | '' (not part of it).
+//   h: { table, cat, role }  role: from Manage (ROLES), '' = the category's default
+function allocRowOf(h) {
+  const cat = Number(h.cat);
+  if (h.table === 'real_estate_assets') return h.role === 'earmarked' || h.role === 'home' ? h.role : 'realestate';
+  if (h.table === 'epf_assets') return 'epf';
+  if (h.table === 'bank_assets' || h.table === 'debt_hybrid_funds') {
+    if (h.role === 'safety' || h.role === 'opportunity' || h.role === 'earmarked') return h.role;
+    return h.table === 'bank_assets' ? 'safety' : 'opportunity';
+  }
+  if (cat === 1 || cat === 2) return 'indian';
+  if (cat === 3) return 'us';                                          // holdings and uninvested cash (staging)
+  if (cat === 8) return 'metals';
+  if (cat === 9) return 'crypto';
+  return '';
+}
+
+// A fund's market-cap mix (% of its assets): the FUND_CAP_MIX entry naming it, else its
+// subcategory. → { large, mid, small, foreign } | null (cannot be split) | 'elss' (legacy, left out)
+function allocCapMix(h, mixes) {
+  const name = String(h.name || '');
+  if (Number(h.sub) === 105 || /\belss\b|tax saver/i.test(name)) return 'elss';
+  const hit = (mixes || []).find(m => m.match.test(name));
+  if (hit) return { large: hit.large || 0, mid: hit.mid || 0, small: hit.small || 0, foreign: hit.foreign || 0 };
+  const sub = Number(h.sub);
+  if (sub === 101 || sub === 201) return { large: 100, mid: 0, small: 0, foreign: 0 };
+  if (sub === 102) return { large: 0, mid: 100, small: 0, foreign: 0 };
+  if (sub === 103) return { large: 0, mid: 0, small: 100, foreign: 0 };
+  if (sub === 106) {
+    if (/smallcap|small cap/i.test(name)) return { large: 0, mid: 0, small: 100, foreign: 0 };
+    if (/midcap|mid cap/i.test(name)) return { large: 0, mid: 100, small: 0, foreign: 0 };
+    if (/nifty 50\b|nifty50|sensex|nifty 100\b|next 50/i.test(name)) return { large: 100, mid: 0, small: 0, foreign: 0 };
+  }
+  return null;
+}
+
+// A row's status against its band. sell line = max + (max − opt).
+//   → 'below' | 'within' | 'above' | 'sell'
+function allocStatus(pct, band) {
+  if (band.min !== null && band.min !== undefined && pct < band.min - 1e-9) return 'below';
+  const sell = band.max + (band.max - band.opt);
+  if (pct > sell + 1e-9) return 'sell';
+  if (pct > band.max + 1e-9) return 'above';
+  return 'within';
+}
+
+// holdings: [{ key, table, cat, sub, name, value (₹), role, metal ('gold' | 'silver' | '') }]
+//   (uninvested US cash: table 'us_cash', cat 3)
+// opts: { bands (ALLOC_BANDS), mixes (FUND_CAP_MIX), lastWire (₹ of the latest wire, for the
+//         staging exemption) }
+// → { totals, networth: [rows], investable: [rows], cap: [rows], metal: [rows], caps: [caps],
+//     earmarked: [{name, value}], unsplit: [names], elss: {value, names}, floor }
+//   row: { key, label, value, pct, min, opt, max, sell, status }
+function computeAllocation(holdings, opts) {
+  const B = opts.bands;
+  const sum = {}, earmarked = [], unsplit = [], elss = { value: 0, names: [] };
+  const add = (k, v) => { sum[k] = (sum[k] || 0) + v; };
+  let foreign = 0, usCash = 0;
+  const cap = { large: 0, mid: 0, small: 0 }, metal = { gold: 0, silver: 0 };
+  const funds = [];
+  (holdings || []).forEach(h => {
+    const v = Number(h.value) || 0;
+    if (!(Math.abs(v) > 0.005)) return;
+    const row = allocRowOf(h);
+    if (!row || row === 'home') return;
+    if (row === 'earmarked') { earmarked.push({ name: h.name, value: v }); return; }
+    add(row, v);
+    if (h.table === 'us_cash') usCash += v;
+    if (row === 'metals') metal[h.metal === 'silver' ? 'silver' : 'gold'] += v;
+    if (row === 'indian') {
+      funds.push({ name: h.name, value: v });
+      const mix = allocCapMix(h, opts.mixes);
+      if (mix === 'elss') { elss.value += v; elss.names.push(h.name); return; }
+      if (!mix) { unsplit.push(h.name); return; }
+      cap.large += v * mix.large / 100; cap.mid += v * mix.mid / 100; cap.small += v * mix.small / 100;
+      foreign += v * mix.foreign / 100;
+    }
+  });
+  const g = k => sum[k] || 0;
+  const investable = g('indian') + g('us') + g('metals') + g('crypto') + g('opportunity');
+  const networth = g('realestate') + g('epf') + g('safety') + investable;
+  const domestic = cap.large + cap.mid + cap.small, metals = metal.gold + metal.silver;
+  const rows = (bands, value, base) => bands.map(b => {
+    const v = value(b.key), pct = base > 0 ? v / base * 100 : null;
+    return Object.assign({}, b, { value: v, pct, sell: b.max + (b.max - b.opt), status: pct === null ? 'none' : allocStatus(pct, b) });
+  });
+  const floor = Math.max(B.safetyFloor || 0, (B.monthlyEssentials || 0) * 6);
+  const nw = rows(B.networth, k => (k === 'investable' ? investable : g(k)), networth);
+  const safety = nw.find(r => r.key === 'safety');
+  if (safety) safety.status = safety.value < floor ? 'below' : 'within';      // ₹ floor; opt / max are tracking only
+  // Caps
+  const usHeld = g('us') - usCash;
+  const idle = Math.max(0, usCash - (opts.lastWire || 0));                   // staging exempt up to one wire cycle
+  const top = funds.slice().sort((a, b) => b.value - a.value)[0] || null;
+  const pctOf = (v, base) => (base > 0 ? v / base * 100 : null);
+  const financial = g('epf') + g('safety') + investable;
+  const caps = [
+    { key: 'singleScheme', label: 'Single scheme ≤ ' + B.caps.singleScheme + '% of Indian EQ', limit: B.caps.singleScheme, kind: 'max',
+      pct: top ? pctOf(top.value, g('indian')) : null, detail: top ? top.name : '' },
+    { key: 'usForeign', label: 'Direct US + PPFAS foreign ≤ ' + B.caps.usForeign + '% of Investable', limit: B.caps.usForeign, kind: 'max',
+      pct: pctOf(usHeld + foreign, investable), detail: '' },
+    { key: 'liquid', label: 'Metals + opportunity + idle cash ≤ ' + B.caps.liquid + '% of Investable', limit: B.caps.liquid, kind: 'max',
+      pct: pctOf(metals + g('opportunity') + idle, investable), detail: '' },
+    { key: 'equity', label: 'Equity ≥ ' + B.caps.equityMin + '% of financial assets incl. EPF', limit: B.caps.equityMin, kind: 'min',
+      pct: pctOf(g('indian') + usHeld, financial), detail: '', milestone: true },
+  ].map(c => Object.assign(c, { breached: c.pct === null ? false : (c.kind === 'max' ? c.pct > c.limit + 1e-9 : c.pct < c.limit - 1e-9) }));
+  return {
+    totals: { networth, investable, domestic, metals, foreign, usCash, idle, earmarked: earmarked.reduce((x, e) => x + e.value, 0) },
+    networth: nw,
+    investable: rows(B.investable, g, investable),
+    cap: rows(B.cap, k => cap[k], domestic),
+    metal: rows(B.metal, k => metal[k], metals),
+    caps, earmarked, unsplit, elss, floor,
+  };
+}
+
+
 // ── Factsheet model ───────────────────────────────────────────────────────────
 
 // Everything the Factsheet shows, from snapshotData + benchmark_prices rows.

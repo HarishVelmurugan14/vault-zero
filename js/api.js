@@ -271,6 +271,49 @@ const HIDDEN = {
   },
 };
 
+// Each holding's role in the allocation bands (Insights → Allocation), set on Manage. Only
+// overrides are stored (asset_roles); no row = the category's default. Roles are global.
+const ROLES = {
+  rows: {},          // "table|id" → { id, role }
+  _loaded: false,
+  DEFAULTS: { bank_assets: 'safety', debt_hybrid_funds: 'opportunity', real_estate_assets: 'property' },
+  CHOICES: {
+    bank_assets:        [['safety', 'Safety net'], ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
+    debt_hybrid_funds:  [['safety', 'Safety net'], ['opportunity', 'Opportunity fund'], ['earmarked', 'Earmarked goal']],
+    real_estate_assets: [['property', 'Investment property'], ['earmarked', 'Earmarked goal'], ['home', 'Self-occupied home']],
+  },
+
+  async load(force = false) {
+    if (this._loaded && !force) return;
+    let rows = [];
+    try { rows = (await API.get('asset_roles', { limit: 5000 })).rows || []; } catch (_) {}
+    this.rows = {};
+    rows.forEach(r => { this.rows[`${r.asset_table}|${r.asset_id}`] = { id: r.id, role: String(r.role) }; });
+    this._loaded = true;
+  },
+
+  // The role in force: the stored one, else the table's default.
+  get(table, id) {
+    const r = this.rows[`${table}|${id}`];
+    return r ? r.role : (this.DEFAULTS[table] || '');
+  },
+
+  // Back to the default deletes the row; anything else inserts or updates it.
+  async set(table, id, role) {
+    const key = `${table}|${id}`, cur = this.rows[key];
+    if (role === this.DEFAULTS[table]) {
+      if (cur) await API.delete('asset_roles', cur.id);
+      delete this.rows[key];
+    } else if (cur) {
+      await API.update('asset_roles', cur.id, { role });
+      cur.role = role;
+    } else {
+      const r = await API.insert('asset_roles', { asset_table: table, asset_id: id, role });
+      this.rows[key] = { id: r.id, role };
+    }
+  },
+};
+
 // ── Batch read (single request for Insights / Holdings) ────────────────────────
 API.batchGet = async function(sheets) {
   const params = new URLSearchParams({ action: 'batchGet', sheets: sheets.join(','), token: AUTH.get() });   // every row

@@ -2166,3 +2166,24 @@ body::before {
 @media (min-width: 700px) {
   .gd-terms { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
 }
+
+/* ── Allocation bands (js/allocation.js) ──────────────────────────────────────── */
+
+.alloc-table td { vertical-align: middle; }
+.alloc-table th:first-child, .alloc-table td:first-child { min-width: 150px; }
+.alloc-table th:last-child, .alloc-table td:last-child { text-align: left; white-space: normal; min-width: 210px; line-height: 1.4; }
+.alloc-table .num { text-align: right; white-space: nowrap; }
+.alloc-table tr.alloc-sub td { font-size: 12.5px; color: var(--text-sub); }
+.alloc-table tr.alloc-sub td:first-child { padding-left: 26px; font-weight: 400; }
+.alloc-band-text { color: var(--text-muted); font-size: 12px; }
+.alloc-bar-cell { min-width: 110px; width: 16%; }
+.alloc-bar { position: relative; height: 10px; border-radius: 5px; background: var(--surface2); }
+.alloc-band { position: absolute; top: 0; bottom: 0; border-radius: 5px; background: var(--accent-dim); }
+.alloc-opt, .alloc-sell { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--accent); opacity: 0.7; }
+.alloc-sell { background: var(--negative); opacity: 0.45; }
+.alloc-now { position: absolute; top: 50%; width: 10px; height: 10px; margin: -5px 0 0 -5px; border-radius: 50%;
+  background: var(--text); box-shadow: 0 0 0 2px var(--surface); }
+.alloc-now.alloc-warn { background: var(--warning); }
+.alloc-now.negative { background: var(--negative); }
+td.alloc-warn, .alloc-warn b { color: var(--warning); }
+.manage-role { font: inherit; font-size: 12px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface2); color: var(--text); max-width: 150px; }

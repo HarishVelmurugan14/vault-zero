@@ -735,7 +735,7 @@ function testGuide() {
   check(inLessons.every(k => guide[k]) && Object.keys(guide).every(k => inLessons.includes(k)), 'guide: every entry is in exactly the lessons');
   const ids = [...fs.readFileSync(path.join(ROOT, 'js/fund-engine.js'), 'utf8').matchAll(/^\s+id: '([a-z_]+)',/gm)].map(m => m[1]);
   check(ids.length >= 16 && ids.every(id => patterns[id]), 'guide: every pattern card has a note', ids.filter(id => !patterns[id]).join(', '));
-  const src = ['factsheet', 'happening', 'trends', 'attribution', 'positions', 'tax']
+  const src = ['factsheet', 'happening', 'trends', 'attribution', 'positions', 'tax', 'allocation']
     .map(f => fs.readFileSync(path.join(ROOT, `js/${f}.js`), 'utf8')).join('\n');
   const used = [...src.matchAll(/(?:`|'[a-z-]*'),\s*'[a-z-]*',\s*'([a-z_]+)'(?=[,)\s])/g)].map(m => m[1]);
   check(used.length >= 25 && used.every(k => guide[k]), 'guide: every card ⓘ key has an entry', used.filter(k => !guide[k]).join(', '));
@@ -743,10 +743,49 @@ function testGuide() {
   const old = [...ins.matchAll(/(?:true|false),\s*'([a-z_]+)'\)/g)].map(m => m[1]).concat([...ins.matchAll(/buildHelpPanel\('([a-z_]+)'\)/g)].map(m => m[1]));
   check(old.length >= 10 && old.every(k => guide[k]), 'guide: every Net worth / Funds / snapshot ⓘ key has an entry', old.filter(k => !guide[k]).join(', '));
   const tabs = [...ins.matchAll(/\{ id: '([a-z]+)',\s+label: /g)].map(m => m[1]);
-  check(tabs.join(',') === 'factsheet,happening,trends,attribution,positions,funds,tax,networth,guide', 'insights: final tab order', tabs.join(','));
-  const text = JSON.stringify([guide, patterns, glossary, lessons]).replace(/Buy timing|Avg buy gap/g, '');   // card labels, not advice
+  check(tabs.join(',') === 'factsheet,happening,trends,attribution,positions,allocation,funds,tax,networth,guide', 'insights: final tab order', tabs.join(','));
+  // The Allocation entries restate the user's OWN rules (sell line, December review): not advice from the app.
+  const own = k => /^alloc_/.test(k);
+  const ownLesson = l => l.keys.some(own);
+  const text = JSON.stringify([Object.fromEntries(Object.entries(guide).filter(([k]) => !own(k))), patterns, glossary,
+    lessons.filter(l => !ownLesson(l))]).replace(/Buy timing|Avg buy gap/g, '');   // card labels, not advice
   const advice = text.match(/\b(should|consider|recommend|review|buy|sell)\b/gi);
   check(!advice, 'guide: no advice wording', (advice || []).join(', '));
+}
+
+// ── Allocation bands ──────────────────────────────────────────────────────────
+
+function testAllocation() {
+  const H = (table, cat, sub, name, value, role = '', metal = '') => ({ key: table + '|' + name, table, cat, sub, name, value, role, metal });
+  const holdings = [
+    H('bank_assets', 7, 0, 'Axis', 300000), H('epf_assets', 6, 0, 'EPF', 900000),
+    H('real_estate_assets', 4, 401, 'Land A', 1000000), H('real_estate_assets', 4, 401, 'Plot 15', 500000, 'earmarked'),
+    H('debt_hybrid_funds', 5, 503, 'Kotak Arbitrage', 200000), H('debt_hybrid_funds', 5, 501, 'Marriage liquid', 100000, 'earmarked'),
+    H('equity_funds', 1, 104, 'Parag Parikh Flexi Cap Fund', 400000), H('equity_funds', 1, 106, 'Navi Nifty 50 Index Fund', 300000),
+    H('equity_funds', 1, 102, 'Edelweiss Mid Cap Fund', 250000), H('equity_funds', 1, 103, 'Tata Small Cap Fund', 100000),
+    H('equity_funds', 1, 105, 'Quant ELSS Tax Saver', 50000),
+    H('us_equity_assets', 3, 301, 'VOO', 150000), H('us_cash', 3, 0, 'Uninvested USD', 40000),
+    H('precious_metal_physical_assets', 8, 802, 'Gold Coin', 200000, '', 'gold'), H('precious_metal_etf_assets', 8, 801, 'Silver ETF', 60000, '', 'silver'),
+    H('crypto_assets', 9, 901, 'Bitcoin', 80000),
+  ];
+  const mixes = [{ match: /parag parikh flexi/i, large: 60, mid: 10, small: 5, foreign: 15 }];
+  const a = E.computeAllocation(holdings, { bands: run('ALLOC_BANDS'), mixes, lastWire: 100000 });
+  check(near(a.totals.investable, 1830000) && near(a.totals.networth, 4030000), 'allocation: investable and net worth (earmarked + roles applied)');
+  check(near(a.totals.earmarked, 600000) && a.earmarked.length === 2, 'allocation: earmarked goals left out, listed in ₹');
+  const row = (list, k) => a[list].find(r => r.key === k);
+  check(near(row('cap', 'large').value, 540000) && near(a.totals.domestic, 950000) && near(row('cap', 'large').pct, 540000 / 950000 * 100),
+    'allocation: L/M/S = factsheet mix of each fund, rescaled to domestic equity');
+  check(a.elss.value === 50000 && a.unsplit.length === 0, 'allocation: legacy ELSS left out of the split');
+  check(row('investable', 'crypto').status === 'within' && near(row('metal', 'silver').pct, 60000 / 260000 * 100), 'allocation: crypto within band; silver % of metals');
+  check(row('networth', 'safety').status === 'within', 'allocation: safety net judged by its ₹ floor');
+  const cap = k => a.caps.find(c => c.key === k);
+  check(cap('singleScheme').breached && near(cap('singleScheme').pct, 400000 / 1100000 * 100), 'allocation: single-scheme cap names the largest fund');
+  check(!cap('usForeign').breached && near(cap('usForeign').pct, (150000 + 60000) / 1830000 * 100), 'allocation: US + PPFAS foreign cap');
+  check(cap('liquid').breached && near(a.totals.idle, 0), 'allocation: liquid cap; staging cash within one wire is not idle');
+  check(cap('equity').breached && cap('equity').milestone, 'allocation: equity milestone tracked');
+  check(E.allocStatus(21, { min: 10, opt: 20, max: 30 }) === 'within' && E.allocStatus(41, { min: 10, opt: 20, max: 30 }) === 'sell'
+    && E.allocStatus(35, { min: 10, opt: 20, max: 30 }) === 'above' && E.allocStatus(5, { min: 10, opt: 20, max: 30 }) === 'below',
+    'allocation: below / within / above / beyond the sell line (max + (max − opt))');
 }
 
 // ── Run ───────────────────────────────────────────────────────────────────────
@@ -786,5 +825,6 @@ testTaxBill();
 testTaxEstimate();
 testTaxFixes();
 testGuide();
+testAllocation();
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

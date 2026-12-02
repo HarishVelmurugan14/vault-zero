@@ -84,6 +84,7 @@ function buildPositionInputs(rawData, inAccount = a => ACCOUNTS.matches(a.accoun
       else if (stream.manualPriceType) price = _manualPricesMap[`${stream.manualPriceType}|${id}`] || 0;
       out.push({ key: stream.assetTable + '|' + id, name: String(a[stream.assetNameCol] || id), cat: entry.catId, account: a.account_id,
                  sub: Number(a.subcategory_id) || 0, kind: String(a.asset_type || '').toUpperCase(), price,
+                 metal: /silver/i.test(String(a.metal_type || a[stream.assetNameCol] || '')) ? 'silver' : 'gold',
                  priceUsd: stream.usEquity ? parseFloat(a[stream.usdPriceCol] || 0) : 0, txns });
     });
   });

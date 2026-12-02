@@ -561,6 +561,8 @@ html[data-theme="modern"] .wh-card .fs-help { background: var(--surface); }
 html[data-theme="modern"] .gd-entry summary { font-size: 14.5px; }
 html[data-theme="modern"] :is(.gd-lead, .gd-p) { font-size: 14px; color: var(--text); }
 html[data-theme="modern"] .gd-terms dt { font-size: 14px; }
+html[data-theme="modern"] .alloc-bar { background: var(--fill); }
+html[data-theme="modern"] .manage-role { border: none; border-radius: 9px; background: var(--fill); font-size: 13px; padding: 6px 10px; }
 
 /* ── Manage: inset grouped list with iOS switches ──────────────────────────── */
 

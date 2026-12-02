@@ -139,6 +139,24 @@ const GUIDE = {
     how: 'Stock move = (value $ − cost $) × the rate you paid. USD/INR move = value $ × (the rate now − the rate you paid). Together they make the rupee result.',
     read: 'When the rupee weakens, US holdings gain in rupees even if the stocks are flat — and the reverse.',
   },
+  alloc_networth: {
+    title: 'Allocation · net worth layer',
+    what: 'Your whole net worth split into real estate, EPF, safety net and investable money, each against the band you set (Min · Opt · Max).',
+    how: 'Today\'s values: market holdings at their price, EPF and bank at their balance, land at your latest price. Roles from Manage decide whether a bank account or debt fund is safety net, opportunity fund or an earmarked goal; earmarked money and a self-occupied home are left out. % = the row ÷ net worth.',
+    read: 'The bar shades your Min–Max band; the line inside it is Opt, the further line the sell line (Max + (Max − Opt)), the dot is today. This layer is a glide path: your rule makes no trades from it. The safety net is checked against its ₹ floor; its Opt and Max are tracking only.',
+  },
+  alloc_investable: {
+    title: 'Allocation · investable layer',
+    what: 'Your investable money split into Indian equity, US equity, metals, crypto and the opportunity fund, with Indian equity split large / mid / small and metals gold / silver.',
+    how: 'Each row ÷ investable money. Large / Mid / Small: each fund\'s value × its factsheet market-cap mix, as % of domestic Indian equity only (foreign shares and cash left out; legacy ELSS left out). Gold / Silver ÷ all metals. US equity includes uninvested USD waiting to be invested.',
+    read: 'Within band = nothing to do. Below Min or above Max: your rule fixes it with new money first. Beyond the sell line: your rule allows selling. Crypto above 5% trims to 2–3% straight away. The opportunity fund dipping below Min right after a Mainline tranche is expected.',
+  },
+  alloc_caps: {
+    title: 'Allocation · caps',
+    what: 'Four limits across the bands: one fund ≤ 35% of Indian equity; direct US + PPFAS\'s foreign shares ≤ 18% of investable; metals + opportunity + idle cash ≤ 25% of investable; equity ≥ 55% of financial assets including EPF.',
+    how: 'Today\'s values, and the same caps at the last December snapshot (the last review). Idle cash = uninvested USD beyond one wire\'s worth.',
+    read: 'Breached at a review: your rule stops new money into that sleeve. Breached at two reviews in a row: your rule trims. The equity milestone is tracked only — no action, and EPF is never trimmed.',
+  },
   tax_estimate: {
     title: 'Tax estimate',
     what: 'Capital-gains tax for this financial year (1 April – 31 March): on gains already booked by selling, and what it would be if everything held were also sold today.',
@@ -330,6 +348,11 @@ const GUIDE_LESSONS = [
     title: '7 · Positions',
     intro: ['Each holding as you bought it: rupee profit and loss, finished trades, how concentrated the fund is, how it compares with your plan, and how the weights moved.'],
     keys: ['pnl', 'closed', 'picks', 'concentration', 'mandate', 'drift', 'activity', 'us_split'],
+  },
+  {
+    title: '7b · Allocation',
+    intro: ['Your own asset-allocation bands — the December cold-state review — with today\'s value of every part and what your rule says about it.'],
+    keys: ['alloc_networth', 'alloc_investable', 'alloc_caps'],
   },
   {
     title: '8 · Funds',

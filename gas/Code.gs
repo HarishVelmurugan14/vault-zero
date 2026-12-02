@@ -447,6 +447,17 @@ function migrateAddAccounts() {
   Logger.log('Accounts migration complete.');
 }
 
+const ASSET_ROLES_HEADERS = ['id', 'asset_table', 'asset_id', 'role', 'created_at'];
+
+// Surgical: create ONLY the asset_roles tab (allocation roles set on Manage). Run once.
+function ensureAssetRolesSheet() {
+  const ss = getSpreadsheet();
+  let sh = ss.getSheetByName('asset_roles');
+  if (!sh) sh = ss.insertSheet('asset_roles');
+  if (sh.getLastRow() === 0) sh.appendRow(ASSET_ROLES_HEADERS);
+  Logger.log('asset_roles: ready');
+}
+
 // Surgical: create/repair ONLY the hidden_items sheet (nothing else). Use this
 // instead of setupAllSheets() so no unwanted tabs get created.
 function ensureHiddenItemsSheet() {
@@ -558,6 +569,7 @@ function setupAllSheets() {
     bank_assets: ['id', 'account_id', 'account_name', 'bank_name', 'account_type', 'current_balance', 'is_active', 'created_at'],
 
     hidden_items: ['id', 'account_id', 'kind', 'ref', 'name', 'created_at'],
+    asset_roles: ASSET_ROLES_HEADERS,
     accounts: ['id', 'name', 'is_active', 'created_at'],
   };
 
