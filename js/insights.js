@@ -1016,6 +1016,11 @@ function aggregateInsights(filteredData) {
 
 // ── Portfolio Hero ────────────────────────────────────────────────────────────
 
+// The Motivation Timer's weekday colour pairs (Sun … Sat), so both apps glow alike each day; the
+// day turns at 04:00. Modern's hero reads them as --a / --b; Classic ignores them.
+const HERO_DAY_COLOURS = [['#ffb23e', '#ff7a3d'], ['#2ee59d', '#16c6d9'], ['#4da3ff', '#7c6bff'], ['#b07bff', '#ff6bd6'],
+                          ['#22d3ee', '#3b82f6'], ['#ff6b9a', '#ffa05a'], ['#b5f23d', '#22c55e']];
+
 function buildPortfolioHero(agg) {
   const hasPrices = agg.totalCurrentValue > 0;
   const heroVal   = hasPrices ? fmtCurrency(agg.totalCurrentValue) : fmtCurrency(agg.netInvested);
@@ -1027,6 +1032,9 @@ function buildPortfolioHero(agg) {
 
   const hero = document.createElement('div');
   hero.className = 'portfolio-hero';
+  const [dayA, dayB] = HERO_DAY_COLOURS[new Date(Date.now() - 4 * 3600000).getDay()];
+  hero.style.setProperty('--a', dayA);
+  hero.style.setProperty('--b', dayB);
   hero.innerHTML = `
     <div class="portfolio-hero-label">${heroLabel}</div>
     <div class="portfolio-hero-value">${heroVal}</div>

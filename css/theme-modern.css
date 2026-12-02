@@ -401,34 +401,53 @@ html[data-theme="modern"] .chart-card-title {
 }
 html[data-theme="modern"] .insights-filter-label { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; color: var(--text-sub); }
 
-/* Portfolio hero — the premium card: deep gradient, light sheen, figures in frosted chips */
+/* Portfolio hero — the Motivation Timer's Mission hero: an always-dark ground lit by the weekday's
+   colour pair (--a / --b, set by buildPortfolioHero), grain, a coloured outer glow, the value in
+   Bricolage Grotesque and mono-caps labels in JetBrains Mono (both from Google Fonts, index.html). */
 html[data-theme="modern"] .portfolio-hero {
-  background: var(--hero-bg); color: #fff; border: none; border-radius: 26px; padding: 28px 28px 24px;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.12), 0 22px 48px -22px rgba(20,24,60,0.55);
+  --a: #4da3ff; --b: #7c6bff;
+  isolation: isolate; color: #f4f1ea; border: none; border-radius: 30px; padding: 40px 44px 34px;
+  background: radial-gradient(60% 80% at 92% 0%, color-mix(in srgb, var(--a) 45%, transparent), transparent 65%),
+              radial-gradient(55% 70% at 0% 100%, color-mix(in srgb, var(--b) 28%, transparent), transparent 65%),
+              linear-gradient(160deg, #121318 0%, #08090b 100%);
+  box-shadow: 0 30px 80px -30px color-mix(in srgb, var(--a) 55%, transparent), inset 0 0 0 1px rgba(255,255,255,0.07);
+  transition: box-shadow 1s;
 }
-html[data-theme="modern"] .portfolio-hero::before {          /* sheen */
-  display: block; inset: 0; width: auto; height: auto; border-radius: inherit;
-  background: linear-gradient(118deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0) 38%);
+html[data-theme="modern"] .portfolio-hero::before {          /* grain */
+  display: block; content: ''; position: absolute; inset: 0; width: auto; height: auto; z-index: -1; border-radius: inherit;
+  opacity: 0.08; mix-blend-mode: overlay; pointer-events: none;
+  background: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
 }
-html[data-theme="modern"] .portfolio-hero::after {           /* hairline edge */
-  display: block; inset: 0; width: auto; height: auto; border-radius: inherit;
-  background: none; box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.14), inset 0 1px 0 rgba(255,255,255,0.10);
-}
+html[data-theme="modern"] .portfolio-hero::after { display: none; }
 html[data-theme="modern"] .portfolio-hero-label {
-  text-transform: none; letter-spacing: 0; font-size: 14px; font-weight: 500; color: rgba(255,255,255,0.66); margin-bottom: 10px;
+  display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
+  font: 600 12px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.24em; text-transform: uppercase; color: var(--a);
 }
-html[data-theme="modern"] .portfolio-hero-value { font-size: 48px; font-weight: 650; letter-spacing: -0.04em; color: #fff; }
-html[data-theme="modern"] .portfolio-hero-meta { border-top: none; padding-top: 0; margin-top: 22px; gap: 10px; }
+html[data-theme="modern"] .portfolio-hero-label::before {     /* the live dot */
+  content: ''; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
+  background: var(--a); box-shadow: 0 0 14px var(--a); animation: vzm-blink 2.4s infinite;
+}
+@keyframes vzm-blink { 50% { opacity: 0.35; } }
+html[data-theme="modern"] .portfolio-hero-value {
+  font: 800 clamp(48px, 8vw, 96px)/0.9 "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: -0.05em;
+  background: linear-gradient(175deg, #f4f1ea 35%, color-mix(in srgb, var(--a) 75%, #f4f1ea) 115%);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+html[data-theme="modern"] .portfolio-hero-meta { border-top: none; padding-top: 0; margin-top: 26px; gap: 10px; }
 html[data-theme="modern"] .portfolio-hero-meta-item {
-  display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; border-radius: 14px;
-  font-size: 12px; font-weight: 500; color: rgba(255,255,255,0.6);
-  background: rgba(255,255,255,0.07); box-shadow: inset 0 0 0 0.5px rgba(255,255,255,0.12);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 16px;
+  border: 1px solid rgba(255,255,255,0.1); background: rgba(255,255,255,0.04); box-shadow: none;
+  font: 400 10px "JetBrains Mono", ui-monospace, monospace; letter-spacing: 0.16em; text-transform: uppercase; color: rgba(244,241,234,0.45);
 }
-html[data-theme="modern"] .portfolio-hero-meta-item span { font-size: 15px; font-weight: 600; color: #fff; letter-spacing: -0.01em; }
+html[data-theme="modern"] .portfolio-hero-meta-item span {
+  font: 700 20px "Bricolage Grotesque", system-ui, sans-serif; letter-spacing: -0.03em; text-transform: none; color: #f4f1ea;
+}
 html[data-theme="modern"] .portfolio-hero .positive { color: #4be07a; }
 html[data-theme="modern"] .portfolio-hero .negative { color: #ff7b72; }
-html[data-theme="modern"] .portfolio-hero-note { position: relative; z-index: 1; color: rgba(255,255,255,0.7); font-size: 12.5px; margin-top: 14px; }
+html[data-theme="modern"] .portfolio-hero-note { position: relative; z-index: 1; color: rgba(244,241,234,0.6); font-size: 12.5px; margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme="modern"] .portfolio-hero-label::before { animation: none; }
+}
 
 /* The metric strip repeats the hero's figures (invested, value, XIRR, P&L); Modern shows them once. */
 html[data-theme="modern"] .metric-strip { display: none; }
@@ -625,12 +644,12 @@ html[data-theme="modern"] .goal-manage-hint { color: var(--text-sub); font-size:
   html[data-theme="modern"] .nav-tab[data-nav="manage"]   { --tab-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1'/><circle cx='15' cy='7' r='2'/><circle cx='9' cy='12' r='2'/><circle cx='17' cy='17' r='2'/></svg>"); }
   html[data-theme="modern"] .page { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
   html[data-theme="modern"] .page-header h2 { font-size: 28px; }
-  html[data-theme="modern"] .portfolio-hero { padding: 22px 20px 20px; border-radius: 24px; }
-  html[data-theme="modern"] .portfolio-hero-value { font-size: 38px; }
+  html[data-theme="modern"] .portfolio-hero { padding: 30px 24px 24px; border-radius: 26px; }
+  html[data-theme="modern"] .portfolio-hero-value { font-size: clamp(40px, 12vw, 56px); }
   /* Figures as a 2×2 grid of chips rather than a ragged wrap */
   html[data-theme="modern"] .portfolio-hero-meta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 18px; }
   html[data-theme="modern"] .portfolio-hero-meta-item { padding: 9px 12px; min-width: 0; }
-  html[data-theme="modern"] .portfolio-hero-meta-item span { font-size: 14px; overflow-wrap: anywhere; }
+  html[data-theme="modern"] .portfolio-hero-meta-item span { font-size: 16px; white-space: normal; overflow-wrap: anywhere; }
   html[data-theme="modern"] .bucket-card { min-height: 0; gap: 22px; }
   html[data-theme="modern"] .toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
   /* Raised above the tab bar, so the hidden toast must drop further to leave the screen. */
