@@ -60,7 +60,8 @@ function migrateToMastersApply() {
                                                        // re-read the layout: the tabs are split now
     vzApplyLayout_(ss);
     const audit = vzCheckAll_(ss).violations.filter(v => plan.tables.some(t => v.indexOf(t.table) === 0 || v.indexOf(VZ_MASTERS[t.table].master) === 0));
-    plan.after = audit.concat(checkMasters());
+    const skipped = plan.tables.filter(t => t.state === 'skipped').map(t => t.table);     // already explained above
+    plan.after = audit.concat(checkMasters().filter(l => !skipped.some(t => l.indexOf(t + ': not split yet') === 0)));
     try { organizeTabs(); } catch (e) { plan.after.push('organizeTabs: ' + e.message + ' — run it by hand'); }
     vzMastersReport_('DONE', plan);
     return plan;
@@ -232,6 +233,8 @@ function vzMastersReport_(title, plan) {
   if (plan.after) { L.push('', plan.after.length ? 'AFTER — check:' : 'AFTER — constraint check clean ✓'); plan.after.forEach(a => L.push('  • ' + a)); }
   const text = L.join('\n');
   Logger.log(text);
-  try { SpreadsheetApp.getUi().alert(L.slice(0, 45).join('\n')); } catch (e) { /* editor: log only */ }
+  // A toast, never getUi().alert(): an alert waits for a click in the spreadsheet tab, and a run
+  // started from the editor then hangs until Apps Script stops it at 6 minutes.
+  try { getSpreadsheet().toast(title + (plan.blockers.length ? ' — ' + plan.blockers.length + ' blocker(s)' : '') + ' — see the execution log', 'VaultZero masters', 10); } catch (e) {}
   return text;
 }
