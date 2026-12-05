@@ -4,7 +4,9 @@
 const SS_ID = '1R4yXbxb6YgXh-rDqnnw3iWOZe2ABcYMD96iN5hvDi5A';
 
 function getSpreadsheet() {
-  return SpreadsheetApp.openById(SS_ID);
+  const ss = SpreadsheetApp.openById(SS_ID);
+  vzApplyLayout_(ss);          // split (master + holding) or older one-tab asset layout — schema.gs
+  return ss;
 }
 
 // ── Token gate ────────────────────────────────────────────────────────────────
@@ -82,7 +84,7 @@ function doPost(e) {
     // A land price or purchase changed → gas/snapshot.gs spreads it over the snapshot months.
     if (action === 'insert') {
       const newId = appendRow(sheet, row, payload.request_id);
-      return respond({ id: newId, spread: vzsAfterWrite_(sheet, row) });
+      return respond(Object.assign({ id: newId, spread: vzsAfterWrite_(sheet, row) }, VZ_LAST_INSERT.info || {}));
     }
 
     if (action === 'update') {
@@ -130,6 +132,10 @@ function readSheet(sheetName, limit, offset, filters) {
     return obj;
   });
 
+  // A holding row gets its instrument's facts (name, code, price …) from its master — before the
+  // filters, so a filter on a master column still works (schema.gs vzHydrate_).
+  rows = vzHydrate_(ss, String(sheetName).trim(), rows);
+
   // Apply filters
   Object.keys(filters).forEach(key => {
     rows = rows.filter(r => String(r[key]) === String(filters[key]));
@@ -151,21 +157,44 @@ function readSheet(sheetName, limit, offset, filters) {
 function withWriteLock_(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
-  try { return fn(); } finally { lock.releaseLock(); }
+  try {
+    vzLayoutForWrite_(SpreadsheetApp.openById(SS_ID));   // the real layout, not the 10-minute cached one (schema.gs)
+    return fn();
+  } finally { lock.releaseLock(); }
 }
 
 // requestId (optional, from the app): the same form submission sent twice — e.g. Save pressed
 // again after a reply was lost on a weak network — is written once; the retry gets the first id.
+// Extra reply fields of the last insert (a holding: which instrument it was linked to).
+const VZ_LAST_INSERT = { info: null };
+
 function appendRow(sheetName, row, requestId) {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet) throw new Error('Sheet not found: ' + sheetName);
+  VZ_LAST_INSERT.info = null;
 
   return withWriteLock_(() => {
     const seenKey = requestId ? 'vzreq:' + sheetName + ':' + String(requestId).slice(0, 200) : '';
     const cache = seenKey ? CacheService.getScriptCache() : null;
     const seen = cache ? cache.get(seenKey) : null;
     if (seen) return Number(seen);                       // already written by the first attempt
+
+    // A holding of a split asset type: the form sends the instrument's facts with it (or a picked
+    // master_id). Reuse the instrument if it exists, else create it — then insert the holding.
+    let newMaster = null;
+    if (vzIsSplit_(ss, sheetName)) {
+      const ctx0 = vzCtx_(ss);
+      const linked = vzFindOrPlanMaster_(ss, ctx0, sheetName, row);
+      row.master_id = linked.id;
+      newMaster = linked.create;                         // written below, after the holding validates
+      VZ_LAST_INSERT.info = { master_id: linked.id, linked: !linked.create, instrument: linked.name };
+      const dup = ctx0.table(sheetName).rows.find(r => vzKey_(r.account_id) === vzKey_(row.account_id) && vzKey_(r.master_id) === vzKey_(linked.id));
+      if (dup) throw new Error('This account already holds ' + (linked.name || 'this instrument') + ' (' + sheetName + ' id ' + vzKey_(dup.id) + ')' +
+                               (vzIsTrue_(dup.is_active) ? '' : ' — it is marked inactive; set is_active back to TRUE in the sheet'));
+      vzHoldingAssert_(ctx0, sheetName, row, linked);
+    }
+    if (newMaster) vzWriteMaster_(ss, VZ_MASTERS[sheetName].master, newMaster);
 
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
 
@@ -204,6 +233,16 @@ function updateRows(sheetName, updates) {
   const ss = getSpreadsheet();
   const sheet = ss.getSheetByName(sheetName);
   if (!sheet) throw new Error('Sheet not found: ' + sheetName);
+
+  // A split holding: instrument fields (name, code, subcategory …) belong to its master — every
+  // account holding it sees the change (masters.gs).
+  vzLayoutForWrite_(ss);
+  if (vzIsSplit_(ss, sheetName)) {
+    const split = vzSplitUpdates_(ss, sheetName, updates);
+    if (split.master.length) { updateRows(VZ_MASTERS[sheetName].master, split.master); vzMasterCacheReset_(); }
+    updates = split.holding.filter(u => Object.keys(u.data).length);
+    if (!updates.length) return;
+  }
 
   withWriteLock_(() => {
     const data = sheet.getDataRange().getValues();
@@ -363,9 +402,15 @@ const PRICE_COLUMN_CONFIG = {
   'precious_metal_etf_assets':   { codeCol: 'code',   priceCol: 'current_price', formulaType: 'nse'        },
   'crypto_assets':               { codeCol: 'ticker', priceCol: 'current_price', formulaType: 'crypto_usd' },
 };
+// Split layout (schema.gs VZ_MASTERS): the formula lives on the instrument's master row, which
+// uses its holding tab's config. Resolved at call time — another file's consts can't be read
+// while this file loads (Apps Script loads files in project order).
+function vzPriceConfig_(sheetName) {
+  return PRICE_COLUMN_CONFIG[sheetName] || PRICE_COLUMN_CONFIG[vzMasterOf_(sheetName)] || null;
+}
 
 function writePriceFormula(sheet, sheetName, headers, rowNum) {
-  const config = PRICE_COLUMN_CONFIG[sheetName];
+  const config = vzPriceConfig_(sheetName);
   if (!config) return;
   const codeIdx  = headers.indexOf(config.codeCol);
   const priceIdx = headers.indexOf(config.priceCol);
@@ -516,7 +561,10 @@ function addAccountIdColumn_(ss, name, defaultVal) {
 // Run once in GAS editor to add price column + formulas to existing asset rows
 function migrateAddPriceColumns() {
   const ss = getSpreadsheet();
-  Object.entries(PRICE_COLUMN_CONFIG).forEach(([tableName, config]) => {
+  const tables = Object.keys(PRICE_COLUMN_CONFIG).concat(Object.keys(VZ_MASTERS).map(t => VZ_MASTERS[t].master));
+  tables.map(t => [t, vzPriceConfig_(t)]).forEach(([tableName, config]) => {
+    if (vzIsSplit_(ss, tableName)) return;                 // split: the price lives on the master
+    if (vzMasterOf_(tableName) && !vzIsSplit_(ss, vzMasterOf_(tableName))) return;
     const sheet = ss.getSheetByName(tableName);
     if (!sheet || sheet.getLastRow() === 0) return;
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
@@ -549,29 +597,35 @@ function setupAllSheets() {
     categories: ['id', 'bucket_id', 'name', 'description', 'created_at'],
     subcategories: ['id', 'category_id', 'name', 'created_at'],
 
-    equity_funds: ['id', 'account_id', 'subcategory_id', 'fund_name', 'fund_house', 'code', 'is_active', 'current_nav', 'created_at'],
+    equity_funds_master_: vzMasterHeaders_('equity_funds'),
+    equity_funds: vzHoldingHeaders_('equity_funds'),
     equity_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'notes', 'created_at'],
 
-    debt_hybrid_funds: ['id', 'account_id', 'subcategory_id', 'fund_name', 'fund_house', 'code', 'is_active', 'current_nav', 'created_at'],
+    debt_hybrid_funds_master_: vzMasterHeaders_('debt_hybrid_funds'),
+    debt_hybrid_funds: vzHoldingHeaders_('debt_hybrid_funds'),
     debt_hybrid_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'notes', 'created_at'],
 
-    indian_equity_stocks_assets: ['id', 'account_id', 'subcategory_id', 'company_name', 'ticker', 'strategy', 'is_active', 'current_price', 'created_at'],
+    indian_equity_stocks_assets_master_: vzMasterHeaders_('indian_equity_stocks_assets'),
+    indian_equity_stocks_assets: vzHoldingHeaders_('indian_equity_stocks_assets'),
     indian_equity_stocks_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_share', 'amount', 'notes', 'created_at'],
 
     // ── US Equity (IBKR) — wire-aware stream (additive) ──────────────────────
     us_wires: ['id', 'account_id', 'wire_date', 'payment_reference', 'inr_principal', 'commission', 'gst', 'correspondent_charge', 'inr_debited', 'usd_sent', 'usd_received', 'effective_rate', 'actual_rate', 'status', 'notes', 'created_at'],
     us_repatriations: ['id', 'account_id', 'repat_date', 'usd_withdrawn', 'ibkr_withdrawal_fee', 'correspondent_charge', 'inr_received', 'effective_rate_back', 'actual_rate_back', 'status', 'notes', 'created_at'],
-    us_equity_assets: ['id', 'account_id', 'subcategory_id', 'ticker', 'name', 'asset_type', 'is_active', 'current_price_usd', 'current_price', 'created_at'],
+    us_equity_assets_master_: vzMasterHeaders_('us_equity_assets'),
+    us_equity_assets: vzHoldingHeaders_('us_equity_assets'),
     us_equity_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_share_usd', 'usd_amount', 'wire_id', 'inr_cost_basis', 'realized_pnl_usd', 'notes', 'created_at'],
     us_income: ['id', 'account_id', 'income_type', 'income_date', 'usd_amount', 'notes', 'created_at'],
 
-    precious_metal_etf_assets: ['id', 'account_id', 'subcategory_id', 'name', 'code', 'is_active', 'current_price', 'created_at'],
+    precious_metal_etf_assets_master_: vzMasterHeaders_('precious_metal_etf_assets'),
+    precious_metal_etf_assets: vzHoldingHeaders_('precious_metal_etf_assets'),
     precious_metal_etf_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_unit', 'amount', 'notes', 'created_at'],
 
     precious_metal_physical_assets: ['id', 'account_id', 'subcategory_id', 'name', 'metal_type', 'form', 'is_active', 'created_at'],
     precious_metal_physical_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_unit', 'amount', 'notes', 'created_at'],
 
-    crypto_assets: ['id', 'account_id', 'subcategory_id', 'name', 'ticker', 'is_active', 'current_price', 'created_at'],
+    crypto_assets_master_: vzMasterHeaders_('crypto_assets'),
+    crypto_assets: vzHoldingHeaders_('crypto_assets'),
     crypto_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_usd', 'amount_usd', 'conv_rate', 'amount_inr', 'notes', 'created_at'],
 
     real_estate_assets: ['id', 'account_id', 'subcategory_id', 'name', 'location', 'unit_of_measure', 'is_active', 'created_at'],
@@ -588,6 +642,11 @@ function setupAllSheets() {
     accounts: ['id', 'name', 'is_active', 'created_at'],
   };
 
+  // The masters' tab names come from VZ_MASTERS (e.g. equity_funds → equity_funds_master).
+  Object.keys(sheets).filter(k => /_master_$/.test(k)).forEach(k => {
+    sheets[VZ_MASTERS[k.replace(/_master_$/, '')].master] = sheets[k];
+    delete sheets[k];
+  });
   Object.entries(sheets).forEach(([name, headers]) => {
     const ss = getSpreadsheet();
     let sheet = ss.getSheetByName(name);

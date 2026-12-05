@@ -131,8 +131,16 @@ const VZC_DATE_COLS = ['txn_date', 'effective_date', 'wire_date', 'repat_date', 
 
 // ── Entry points ─────────────────────────────────────────────────────────────
 
+// The 2026 cleanup predates the masters split (migrate_masters.gs): it reads names / codes on the
+// asset tabs, so it refuses to run on a split sheet.
+function vzcRefuseIfSplit_(ss) {
+  const split = Object.keys(VZ_MASTERS).filter(t => vzIsSplit_(ss, t));
+  if (split.length) throw new Error('cleanupVaultZero is for the older one-tab layout; ' + split.join(', ') + ' are split into masters — not run');
+}
+
 function cleanupVaultZeroDryRun() {
   const ss = getSpreadsheet();
+  vzcRefuseIfSplit_(ss);
   const plan = vzcBuildPlan_(ss);
   vzcReport_('DRY RUN — nothing was changed', plan);
 }
@@ -142,6 +150,7 @@ function cleanupVaultZeroApply() {
   lock.waitLock(30000);
   try {
     const ss = getSpreadsheet();
+    vzcRefuseIfSplit_(ss);
     const plan = vzcBuildPlan_(ss);
     if (plan.blockers.length) {
       vzcReport_('ABORTED — fix the blockers first. Nothing was changed', plan);

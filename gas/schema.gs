@@ -27,15 +27,26 @@ const VZ_SCHEMA = {
   subcategories: { notNull: ['category_id', 'name'], unique: [['category_id', 'name']], fk: { category_id: 'categories' } },
   accounts:      { notNull: ['name'], unique: [['name']], bool: ['is_active'] },
 
-  // Assets: one row per (account, natural key); subcategory must belong to the given category.
-  // Category ids follow the range scheme (1–9 in bucket order; subcategory = category×100 + n).
-  equity_funds:                   vzAsset_(1,    'fund_name',    ['code'], null, [['account_id', 'isin']]),
-  debt_hybrid_funds:              vzAsset_(5,    'fund_name',    ['code'], null, [['account_id', 'isin']]),
-  indian_equity_stocks_assets:    vzAsset_(2,    'company_name', ['ticker'], { strategy: ['Long Term', 'Dividend', 'Short Term'] }),
-  us_equity_assets:               vzAsset_(3,    'name',         ['ticker'], { asset_type: ['ETF', 'STOCK'] }),
-  precious_metal_etf_assets:      vzAsset_(8,    'name',         ['code']),
+  // Assets. The 6 tradable types are split in two (see VZ_MASTERS below):
+  //   <type>_master — the instrument, typed once: name, code / ticker, ISIN, subcategory, price formula
+  //   the asset tab   — one row per (account, instrument): account_id, master_id, is_active
+  // Their specs below are the split layout; vzApplyLayout_ swaps in the older one-tab layout for
+  // a sheet migrateToMastersApply() hasn't converted yet. Category ids follow the range scheme
+  // (1–9 in bucket order; subcategory = category×100 + n).
+  equity_funds_master:            vzMaster_(1, 'fund_name',    [['code'], ['isin']]),
+  debt_hybrid_funds_master:       vzMaster_(5, 'fund_name',    [['code'], ['isin']]),
+  indian_equity_stocks_master:    vzMaster_(2, 'company_name', [['ticker']]),
+  us_equity_master:               vzMaster_(3, 'name',         [['ticker']], { asset_type: ['ETF', 'STOCK'] }),
+  precious_metal_etf_master:      vzMaster_(8, 'name',         [['code']]),
+  crypto_master:                  vzMaster_(9, 'name',         [['ticker']]),
+  equity_funds:                   vzHolding_('equity_funds_master'),
+  debt_hybrid_funds:              vzHolding_('debt_hybrid_funds_master'),
+  indian_equity_stocks_assets:    vzHolding_('indian_equity_stocks_master', { strategy: ['Long Term', 'Dividend', 'Short Term'] }),
+  us_equity_assets:               vzHolding_('us_equity_master'),
+  precious_metal_etf_assets:      vzHolding_('precious_metal_etf_master'),
+  crypto_assets:                  vzHolding_('crypto_master'),
+  // One-tab assets: one row per (account, natural key); subcategory must belong to the given category.
   precious_metal_physical_assets: vzAsset_(8,    'name',         ['name'],   { metal_type: ['Gold', 'Silver'], form: ['Coin', 'Bar', 'Jewellery'] }),
-  crypto_assets:                  vzAsset_(9,    'name',         ['ticker']),
   real_estate_assets:             vzAsset_(4,    'name',         ['name'],   { unit_of_measure: ['Cents', 'Sq.ft', 'Acres', 'Sq.m'] }),
   epf_assets:                     vzAsset_(null, 'account_name', ['account_name'], null, [['account_id']]),   // one EPF per account
   bank_assets:                    vzAsset_(null, 'account_name', ['account_name'], { account_type: ['Savings', 'Current', 'FD', 'RD'] }),
@@ -105,6 +116,145 @@ const VZ_SCHEMA = {
                      unique: [{ cols: ['month', 'account', 'pattern_id', 'holding'], nullsEqual: true }],
                      patterns: { month: '^\\d{4}-\\d{2}$' }, serverOnly: true },
 };
+
+// ── Instrument masters (the 6 tradable asset types) ──────────────────────────
+// Each asset tab row = one account's holding; the instrument's facts live once in its master.
+// cols = the master columns copied onto each holding row when it is read (vzHydrate_), so code
+// that reads row.fund_name / row.current_nav keeps working. keys = how a new holding finds an
+// existing instrument (first non-blank match wins). Price columns hold GOOGLEFINANCE formulas.
+const VZ_MASTERS = {
+  equity_funds:                { master: 'equity_funds_master',         keys: ['isin', 'code'],
+                                 cols: ['subcategory_id', 'fund_name', 'fund_house', 'code', 'isin', 'amfi_code', 'current_nav'] },
+  debt_hybrid_funds:           { master: 'debt_hybrid_funds_master',    keys: ['isin', 'code'],
+                                 cols: ['subcategory_id', 'fund_name', 'fund_house', 'code', 'isin', 'amfi_code', 'current_nav'] },
+  indian_equity_stocks_assets: { master: 'indian_equity_stocks_master', keys: ['ticker'],
+                                 cols: ['subcategory_id', 'company_name', 'ticker', 'current_price'], holdingCols: ['strategy'] },
+  us_equity_assets:            { master: 'us_equity_master',            keys: ['ticker'],
+                                 cols: ['subcategory_id', 'ticker', 'name', 'asset_type', 'current_price_usd', 'current_price'] },
+  precious_metal_etf_assets:   { master: 'precious_metal_etf_master',   keys: ['code'],
+                                 cols: ['subcategory_id', 'name', 'code', 'current_price'] },
+  crypto_assets:               { master: 'crypto_master',               keys: ['ticker'],
+                                 cols: ['subcategory_id', 'name', 'ticker', 'current_price'] },
+};
+const VZ_PRICE_COLS = ['current_nav', 'current_price', 'current_price_usd'];   // formulas — never copied as values
+const VZ_TEXT_ID_COLS = ['code', 'ticker', 'isin', 'amfi_code'];              // stored as text ('@')
+function vzMasterHeaders_(table) { return ['id'].concat(VZ_MASTERS[table].cols, ['created_at']); }
+function vzHoldingHeaders_(table) {
+  return ['id', 'account_id', 'master_id'].concat(VZ_MASTERS[table].holdingCols || [], ['is_active', 'created_at']);
+}
+function vzMasterOf_(masterTable) {        // master tab name → its holding tab name (or null)
+  return Object.keys(VZ_MASTERS).find(t => VZ_MASTERS[t].master === masterTable) || null;
+}
+
+// The older one-tab layout of the 6 asset types — used until migrateToMastersApply() runs.
+const VZ_LEGACY_SPECS = {
+  equity_funds:                vzAsset_(1, 'fund_name',    ['code'], null, [['account_id', 'isin']]),
+  debt_hybrid_funds:           vzAsset_(5, 'fund_name',    ['code'], null, [['account_id', 'isin']]),
+  indian_equity_stocks_assets: vzAsset_(2, 'company_name', ['ticker'], { strategy: ['Long Term', 'Dividend', 'Short Term'] }),
+  us_equity_assets:            vzAsset_(3, 'name',         ['ticker'], { asset_type: ['ETF', 'STOCK'] }),
+  precious_metal_etf_assets:   vzAsset_(8, 'name',         ['code']),
+  crypto_assets:               vzAsset_(9, 'name',         ['ticker']),
+};
+
+// Per execution: which asset tabs are split (their master tab exists AND the asset tab has a
+// master_id column). Unsplit ones get their legacy spec and their master is not writable.
+// Called by getSpreadsheet(), so every entry point sees the right layout.
+const VZ_LAYOUT = { checked: false, split: {}, specs: null, fromCache: false };
+function vzApplyLayout_(ss, noCache) {
+  if (VZ_LAYOUT.checked && !(noCache && VZ_LAYOUT.fromCache)) return VZ_LAYOUT.split;
+  VZ_LAYOUT.checked = true;
+  if (!VZ_LAYOUT.specs) {                              // the split specs, kept before any swap
+    VZ_LAYOUT.specs = {};
+    Object.keys(VZ_MASTERS).forEach(t => { VZ_LAYOUT.specs[t] = VZ_SCHEMA[t]; VZ_LAYOUT.specs[VZ_MASTERS[t].master] = VZ_SCHEMA[VZ_MASTERS[t].master]; });
+  }
+  // Reading 12 tabs' headers on every request is slow, so the answer is cached for 10 minutes
+  // (migrateToMastersApply clears it; a restored backup is picked up within 10 minutes).
+  let cached = null;
+  if (!noCache) { try { cached = JSON.parse(CacheService.getScriptCache().get(VZ_LAYOUT_CACHE_KEY) || 'null'); } catch (e) {} }
+  VZ_LAYOUT.fromCache = !!cached;
+  const found = {};
+  Object.keys(VZ_MASTERS).forEach(t => {
+    const cfg = VZ_MASTERS[t];
+    let split = false;
+    if (cached && typeof cached[t] === 'boolean') split = cached[t];
+    else {
+      const m = ss.getSheetByName(cfg.master), h = ss.getSheetByName(t);
+      if (m && h && h.getLastColumn() > 0) {
+        split = h.getRange(1, 1, 1, h.getLastColumn()).getValues()[0].map(x => String(x).trim()).indexOf('master_id') >= 0;
+      }
+    }
+    found[t] = split;
+    VZ_LAYOUT.split[t] = split;
+    if (split) { VZ_SCHEMA[t] = VZ_LAYOUT.specs[t]; VZ_SCHEMA[cfg.master] = VZ_LAYOUT.specs[cfg.master]; }
+    else       { VZ_SCHEMA[t] = VZ_LEGACY_SPECS[t]; delete VZ_SCHEMA[cfg.master]; }
+  });
+  try {
+    const cache = CacheService.getScriptCache();
+    if (!cached && !noCache) cache.put(VZ_LAYOUT_CACHE_KEY, JSON.stringify(found), 600);
+    // A write never fills the cache (it may run mid-migration) but clears one that disagrees.
+    if (noCache) { const c = cache.get(VZ_LAYOUT_CACHE_KEY); if (c && c !== JSON.stringify(found)) cache.remove(VZ_LAYOUT_CACHE_KEY); }
+  } catch (e) {}
+  return VZ_LAYOUT.split;
+}
+function vzIsSplit_(ss, table) { return !!(VZ_MASTERS[table] && vzApplyLayout_(ss)[table]); }
+// Writes never trust the cached answer: called at the start of every locked write (Code.gs).
+function vzLayoutForWrite_(ss) { vzApplyLayout_(ss, true); }
+const VZ_LAYOUT_CACHE_KEY = 'vz_layout_split_v1';
+function vzLayoutReset_() {
+  VZ_LAYOUT.checked = false; VZ_LAYOUT.split = {}; vzMasterCacheReset_();
+  try { CacheService.getScriptCache().remove(VZ_LAYOUT_CACHE_KEY); } catch (e) {}
+}
+
+// Master rows by id, read once per execution (cleared after a master write).
+const VZ_MASTER_CACHE = {};
+function vzMasterCacheReset_() { Object.keys(VZ_MASTER_CACHE).forEach(k => delete VZ_MASTER_CACHE[k]); }
+function vzMasterMap_(ss, masterTable) {
+  if (!VZ_MASTER_CACHE[masterTable]) {
+    const map = {};
+    const sh = ss.getSheetByName(masterTable);
+    if (sh && sh.getLastRow() >= 2) {
+      const v = sh.getDataRange().getValues();
+      const h = v[0].map(x => String(x).trim());
+      v.slice(1).forEach(r => { const o = vzRowObj_(h, r); if (vzKey_(o.id) !== '') map[vzKey_(o.id)] = o; });
+    }
+    VZ_MASTER_CACHE[masterTable] = map;
+  }
+  return VZ_MASTER_CACHE[masterTable];
+}
+
+// Copies each holding's instrument facts (VZ_MASTERS[table].cols) from its master onto the row,
+// in place. The holding's own id / account_id / is_active / created_at are never touched. A
+// holding whose master_id matches nothing gets blank facts (and is reported by the callers'
+// checks). No-op for other tables and for an unsplit sheet. Returns rows.
+function vzHydrate_(ss, table, rows) {
+  if (!vzIsSplit_(ss, table)) return rows;
+  const cfg = VZ_MASTERS[table], map = vzMasterMap_(ss, cfg.master);
+  rows.forEach(r => {
+    const m = map[vzKey_(r.master_id)];
+    cfg.cols.forEach(c => { r[c] = m ? m[c] : ''; });
+  });
+  return rows;
+}
+
+function vzMaster_(categoryId, nameCol, unique, enums) {
+  return {
+    notNull: [nameCol, 'subcategory_id'],
+    unique:  unique,
+    fk:      { subcategory_id: 'subcategories' },
+    subcategoryOf: categoryId,
+    enums:   enums || {},
+  };
+}
+
+function vzHolding_(masterTable, enums) {
+  return {
+    notNull: ['account_id', 'master_id'],
+    unique:  [['account_id', 'master_id']],
+    fk:      { account_id: 'accounts', master_id: masterTable },
+    bool:    ['is_active'],
+    enums:   enums || {},
+  };
+}
 
 function vzAsset_(categoryId, nameCol, keyCols, enums, extraUnique) {
   return {
@@ -326,7 +476,7 @@ function vzValidateRow_(ctx, table, row, selfId) {
     if (kind === 'subcategory' && !ctx.ids('subcategories').has(vzKey_(ref))) errs.push('ref = ' + ref + ' — no such subcategory');
     if (kind === 'asset') {
       const parts = ref.split('|');
-      if (!VZ_SCHEMA[parts[0]] || !ctx.ids(parts[0]).has(vzKey_(parts[1]))) errs.push('ref = ' + ref + ' — no such asset');
+      if (!VZ_SCHEMA[parts[0]] || vzMasterOf_(parts[0]) || !ctx.ids(parts[0]).has(vzKey_(parts[1]))) errs.push('ref = ' + ref + ' — no such asset');
     }
   }
 

@@ -233,6 +233,8 @@ function renderAssetForm(container, stream, category, subcategory) {
     }
   });
 
+  // Split asset types: an instrument another account already holds can be picked, not retyped.
+  const masterPick = stream.masterTable ? addMasterPicker(form, stream, subcategory) : null;
   const owner = accountPicker(form);                    // All view with family accounts → pick whose
   const actions = document.createElement('div');
   actions.className = 'form-actions';
@@ -258,6 +260,7 @@ function renderAssetForm(container, stream, category, subcategory) {
     if (subcategory) data.subcategory_id = subcategory.id;
     if (!owner.value()) { showToast('Pick whose account this is', 'error'); return; }
     data.account_id = owner.value();
+    if (masterPick && masterPick.id) data.master_id = masterPick.id;
 
     try {
       save.disabled = true;
@@ -287,7 +290,9 @@ function renderAssetForm(container, stream, category, subcategory) {
         // Custom log view without #form-fields (e.g. staticBalance) — re-render via router
         await startLogForm();
       }
-      showToast('Asset saved!');
+      showToast(result && result.linked
+        ? 'Asset saved — uses the existing ' + (result.instrument || 'instrument') + ' (same name, code and price as the other account)'
+        : 'Asset saved!');
     } catch (err) {
       showToast('Failed to save asset: ' + err.message, 'error');
       save.disabled = false;
@@ -298,6 +303,57 @@ function renderAssetForm(container, stream, category, subcategory) {
   box.appendChild(form);
   overlay.appendChild(box);
   document.body.appendChild(overlay);
+}
+
+// "Already held in another account?" — lists the instruments in stream.masterTable (filtered to
+// the subcategory being added). Picking one fills the shared fields (name, code, ISIN …) and locks
+// them; per-account fields (stream.holdingFields, e.g. strategy) stay editable. Hidden when the
+// sheet has no masters yet. Returns { id } — the picked master id, '' for a new instrument.
+function addMasterPicker(form, stream, subcategory) {
+  const state = { id: '' };
+  const shared = stream.assetFields.filter(f => f.type !== 'subcategory' && !(stream.holdingFields || []).includes(f.id));
+  const wrap = document.createElement('div');
+  wrap.className = 'field-group';
+  wrap.hidden = true;
+  const lbl = document.createElement('label');
+  lbl.htmlFor = 'field-master-pick';
+  lbl.textContent = 'Already held in another account?';
+  const sel = document.createElement('select');
+  sel.id = 'field-master-pick';
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = 'No — a new one';
+  sel.appendChild(none);
+  wrap.appendChild(lbl);
+  wrap.appendChild(sel);
+  form.insertBefore(wrap, form.firstChild);
+
+  let rows = [];
+  const filters = subcategory ? { subcategory_id: subcategory.id } : {};
+  API.get(stream.masterTable, { limit: 1000, filters }).then(res => {
+    rows = (res && res.rows || []).filter(r => r.id !== '' && r.id !== null && r[stream.assetNameCol]);
+    if (!rows.length) return;
+    rows.sort((a, b) => String(a[stream.assetNameCol]).localeCompare(String(b[stream.assetNameCol])));
+    rows.forEach(r => {
+      const o = document.createElement('option');
+      o.value = r.id;
+      o.textContent = r[stream.assetNameCol];
+      sel.appendChild(o);
+    });
+    wrap.hidden = false;
+  }).catch(() => {});                                     // no masters (older sheet) → no picker
+
+  sel.addEventListener('change', () => {
+    const m = rows.find(r => String(r.id) === sel.value) || null;
+    state.id = m ? m.id : '';
+    shared.forEach(f => {
+      const el = form.querySelector(`#field-${f.id}`);
+      if (!el) return;
+      el.value = m ? (m[f.id] === undefined || m[f.id] === null ? '' : m[f.id]) : '';
+      if (el.tagName === 'SELECT') el.disabled = !!m; else el.readOnly = !!m;
+    });
+  });
+  return state;
 }
 
 // Collect all field values from a form/container

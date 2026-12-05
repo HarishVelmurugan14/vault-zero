@@ -193,6 +193,7 @@ function setupSnapshots() {
       });
     });
     ['equity_funds', 'debt_hybrid_funds'].forEach(t => {
+      if (vzIsSplit_(ss, t)) { log.push(t + ': split — ISIN / AMFI code live on ' + VZ_MASTERS[t].master); return; }
       const sh = ss.getSheetByName(t);
       ['isin', 'amfi_code'].forEach(col => {
         const headers = vzsHeaders_(sh);
@@ -945,11 +946,16 @@ function vzsResolveAmfi_(ss, data, log, dates, tz) {
   withWriteLock_(() => missing.forEach(({ t, f }) => {
     const code = byIsin[String(f.isin).trim()];
     if (!code) { log.push(t + ' id ' + vzKey_(f.id) + ': ISIN ' + f.isin + ' not in AMFI\'s list — check the ISIN'); return; }
-    const sh = ss.getSheetByName(t), h = vzsHeaders_(sh);
+    const split = vzIsSplit_(ss, t);                     // split: the code belongs on the instrument's master row
+    const tab = split ? VZ_MASTERS[t].master : t, rowId = split ? f.master_id : f.id;
+    const sh = ss.getSheetByName(tab), h = vzsHeaders_(sh);
+    if (h.indexOf('amfi_code') < 0 || sh.getLastRow() < 2) return;
     const ids = sh.getRange(2, h.indexOf('id') + 1, sh.getLastRow() - 1, 1).getValues();
-    const row = ids.findIndex(x => vzKey_(x[0]) === vzKey_(f.id));
+    const row = ids.findIndex(x => vzKey_(x[0]) === vzKey_(rowId));
     if (row < 0) return;
     sh.getRange(row + 2, h.indexOf('amfi_code') + 1).setNumberFormat('@').setValue(code);
+    (data[t] || []).forEach(o => { if (split ? vzKey_(o.master_id) === vzKey_(rowId) : o === f) o.amfi_code = code; });
+    if (split) vzMasterCacheReset_();
     f.amfi_code = code;
     log.push(t + ' id ' + vzKey_(f.id) + ' "' + f.fund_name + '": AMFI code ' + code + ' resolved from ISIN ' + f.isin);
   }));
@@ -1547,6 +1553,15 @@ function vzsLoad_(ss) {
       data.__dupes.push(st.assets + ' has two rows with id ' + k + ' — the second is ignored; fix the sheet');
       return false;
     });
+    // Split asset types: each holding gets its instrument's name, codes and price from the master.
+    if (vzIsSplit_(ss, st.assets)) {
+      const map = vzMasterMap_(ss, VZ_MASTERS[st.assets].master);
+      data[st.assets].forEach(a => {
+        if (!map[vzKey_(a.master_id)]) data.__dupes.push(st.assets + ' id ' + vzKey_(a.id) + ' points to master_id ' +
+          (vzKey_(a.master_id) || '(blank)') + ', which is not in ' + VZ_MASTERS[st.assets].master + ' — it has no name or price; fix the sheet');
+      });
+      vzHydrate_(ss, st.assets, data[st.assets]);
+    }
   });
   return data;
 }

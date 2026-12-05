@@ -386,7 +386,7 @@ function buildManualPricesMap(rows) {
 
 const LSC = {
   TTL: 30 * 60 * 1000,
-  PREFIX: 'vz_v3_',   // bump when cached shapes/ids change (v2: range-scheme ids; v3: dates as calendar days)
+  PREFIX: 'vz_v4_',   // bump when cached shapes/ids change (v2: range-scheme ids; v3: dates as calendar days; v4: holdings carry master_id)
   get(key) {
     try {
       const raw = localStorage.getItem(this.PREFIX + key);

@@ -165,6 +165,7 @@ const STREAMS = {
     currentPriceCol: 'current_nav',
     amountCol: 'amount',
     assetTable: 'equity_funds',
+    masterTable: 'equity_funds_master',  // the instrument, shared by every account holding it (gas/masters.gs)
     txnTable: 'equity_transactions',
     assetIdCol: 'fund_id',
     assetNameCol: 'fund_name',
@@ -190,6 +191,7 @@ const STREAMS = {
     currentPriceCol: 'current_nav',
     amountCol: 'amount',
     assetTable: 'debt_hybrid_funds',
+    masterTable: 'debt_hybrid_funds_master',  // the instrument, shared by every account holding it (gas/masters.gs)
     txnTable: 'debt_hybrid_transactions',
     assetIdCol: 'fund_id',
     assetNameCol: 'fund_name',
@@ -215,6 +217,8 @@ const STREAMS = {
     currentPriceCol: 'current_price',
     amountCol: 'amount',
     assetTable: 'indian_equity_stocks_assets',
+    masterTable: 'indian_equity_stocks_master',  // the instrument, shared by every account holding it (gas/masters.gs)
+    holdingFields: ['strategy'],  // per account — not part of the shared instrument
     txnTable: 'indian_equity_stocks_transactions',
     assetIdCol: 'asset_id',
     assetNameCol: 'company_name',
@@ -242,6 +246,7 @@ const STREAMS = {
     currentPriceCol: 'current_price',   // INR per share (GOOGLEFINANCE direct_usd)
     costBasisCol: 'inr_cost_basis',     // INR cost on BUY rows
     assetTable: 'us_equity_assets',
+    masterTable: 'us_equity_master',  // the instrument, shared by every account holding it (gas/masters.gs)
     txnTable: 'us_equity_transactions',
     wireTable: 'us_wires',
     repatTable: 'us_repatriations',
@@ -302,6 +307,7 @@ const STREAMS = {
     currentPriceCol: 'current_price',
     amountCol: 'amount',
     assetTable: 'precious_metal_etf_assets',
+    masterTable: 'precious_metal_etf_master',  // the instrument, shared by every account holding it (gas/masters.gs)
     txnTable: 'precious_metal_etf_transactions',
     assetIdCol: 'asset_id',
     assetNameCol: 'name',
@@ -351,6 +357,7 @@ const STREAMS = {
     currentPriceCol: 'current_price',
     amountCol: 'amount_inr',
     assetTable: 'crypto_assets',
+    masterTable: 'crypto_master',  // the instrument, shared by every account holding it (gas/masters.gs)
     txnTable: 'crypto_transactions',
     assetIdCol: 'asset_id',
     assetNameCol: 'name',

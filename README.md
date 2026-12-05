@@ -29,7 +29,9 @@ js/
   manage.js         show / hide categories, subcategories and assets per account
 gas/
   Code.gs           Apps Script backend (CRUD + setupAllSheets)
-  schema.gs         relational constraints (PK / UNIQUE / FK / CHECK) + checkConstraints()
+  schema.gs         relational constraints (PK / UNIQUE / FK / CHECK) + checkConstraints(); VZ_MASTERS (instrument masters)
+  masters.gs        instrument masters at run time: holdings get their fund / stock facts from <type>_master; checkMasters()
+  migrate_masters.gs        one-time split of the 6 tradable asset tabs into masters + holdings (plan, then apply)
   import_from_coin.gs       Zerodha Coin import      ┐ live in the separate TRADEBOOK Apps Script
   import_from_tradebook.gs  Zerodha tradebook import ┘ project; write to VaultZero via the web app
   snapshot.gs               frozen monthly snapshots (setupSnapshots / backfillSnapshots; monthly via the app's "Take snapshot")

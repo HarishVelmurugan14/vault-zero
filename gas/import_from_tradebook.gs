@@ -23,6 +23,8 @@
  *   1. In the VaultZero app, switch to that person and add the fund.
  *   2. Copy the new row's `id` from equity_funds / debt_hybrid_funds.
  *   3. Add  'ISIN': { id: <that id>, name: '...' }  to that person's map.
+ *      (Not needed once VaultZero is split into masters and the fund's ISIN is filled in: the
+ *       importer then finds that person's fund by its ISIN on its own.)
  * Safety check: an id must belong to THAT account, or the row is skipped — so a
  * typo can never drop Thulasi's trades into your account.
  *
@@ -194,7 +196,8 @@ function importTradebookForAccount(accountId) {
 
 // Full ISIN → { id, name } maps for one account: that account's own list first
 // (each id verified to be one of ITS fund rows), then funds shared with Self are
-// auto-matched by scheme `code`. Returns null for an unknown account.
+// auto-matched by scheme `code`, then — once VaultZero is split into masters — any fund the
+// account holds is matched by the ISIN on its master. Returns null for an unknown account.
 function resolveAccountMaps_(accountId, dataSS) {
   const base = ACCOUNT_MAPS[accountId];
   if (!base) return null;
@@ -205,10 +208,11 @@ function resolveAccountMaps_(accountId, dataSS) {
 
   [['equity', 'equity_funds', ISIN_TO_FUND], ['debt', 'debt_hybrid_funds', DEBT_ISIN_TO_FUND]].forEach(spec => {
     const kind = spec[0], table = spec[1], selfMap = spec[2], funds = readFundRows_(dataSS, table);
-    const byId = {}, mineByCode = {};
+    const byId = {}, mineByCode = {}, mineByIsin = {};
     funds.forEach(f => {
       byId[f.id] = f;
       if (f.account === want && f.code) mineByCode[f.code] = f;
+      if (f.account === want && f.isin) mineByIsin[f.isin] = f;
     });
 
     // 1) this account's own list — id must exist AND belong to this account
@@ -229,6 +233,12 @@ function resolveAccountMaps_(accountId, dataSS) {
       const f = mineByCode[self.code];
       if (f) out[kind][isin] = { id: Number(f.id), name: f.name };
     });
+
+    // 3) any other fund this account holds whose ISIN is recorded in VaultZero (its master)
+    Object.keys(mineByIsin).forEach(isin => {
+      if (out[kind][isin] || bad[isin]) return;
+      out[kind][isin] = { id: Number(mineByIsin[isin].id), name: mineByIsin[isin].name };
+    });
   });
 
   out.unmappedReason = isin => bad[isin]
@@ -238,19 +248,39 @@ function resolveAccountMaps_(accountId, dataSS) {
   return out;
 }
 
+// One row per account's fund: { id, account, code, name, isin }. UPDATE THIS FILE IN THE TRADEBOOK
+// PROJECT BEFORE VaultZero's migrateToMastersApply() runs — the older copy reads code / fund_name off
+// the fund tab, which the split removes. Since the masters split
+// (VaultZero gas/migrate_masters.gs) the fund tab holds account_id + master_id and the name / code /
+// ISIN live once in <table>_master — joined here. The older one-tab layout still works.
 function readFundRows_(ss, table) {
   const sh = ss.getSheetByName(table);
   if (!sh) return [];
   const v = sh.getDataRange().getValues();
   if (v.length < 2) return [];
   const h = v[0].map(x => String(x).trim());
-  const iId = h.indexOf('id'), iAcc = h.indexOf('account_id'), iCode = h.indexOf('code'), iName = h.indexOf('fund_name');
-  return v.slice(1).filter(r => String(r[iId]).trim() !== '').map(r => ({
-    id:      String(r[iId]).trim().replace(/\.0$/, ''),
-    account: iAcc >= 0 ? (String(r[iAcc]).trim().replace(/\.0$/, '') || '1') : '1',   // legacy blank = Self
-    code:    iCode >= 0 ? String(r[iCode]).trim() : '',
-    name:    iName >= 0 ? String(r[iName]).trim() : '',
-  }));
+  const key = x => String(x).trim().replace(/\.0$/, '');
+  const iId = h.indexOf('id'), iAcc = h.indexOf('account_id'), iMaster = h.indexOf('master_id');
+  let facts = r => r, fh = h;                        // where code / fund_name / isin are read from
+  if (iMaster >= 0) {
+    const msh = ss.getSheetByName(table + '_master');
+    const mv = msh && msh.getLastRow() >= 2 ? msh.getDataRange().getValues() : [[]];
+    fh = mv[0].map(x => String(x).trim());
+    const byId = {};
+    mv.slice(1).forEach(m => { byId[key(m[fh.indexOf('id')])] = m; });
+    facts = r => byId[key(r[iMaster])] || [];
+  }
+  const iCode = fh.indexOf('code'), iName = fh.indexOf('fund_name'), iIsin = fh.indexOf('isin');
+  return v.slice(1).filter(r => String(r[iId]).trim() !== '').map(r => {
+    const f = facts(r);
+    return {
+      id:      key(r[iId]),
+      account: iAcc >= 0 ? (key(r[iAcc]) || '1') : '1',   // legacy blank = Self
+      code:    iCode >= 0 ? String(f[iCode] === undefined ? '' : f[iCode]).trim() : '',
+      name:    iName >= 0 ? String(f[iName] === undefined ? '' : f[iName]).trim() : '',
+      isin:    iIsin >= 0 ? String(f[iIsin] === undefined ? '' : f[iIsin]).trim().toUpperCase() : '',
+    };
+  });
 }
 
 function accountOptions_() {

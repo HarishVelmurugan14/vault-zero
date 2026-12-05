@@ -76,24 +76,27 @@ Apps Script → **Deploy → Manage Deployments → Edit → New version → Dep
 
 ## Sheet tab reference
 
-These tabs are auto-created by `setupAllSheets`. Key ones to know:
+These tabs are auto-created by `setupAllSheets`. Key ones to know.
+
+The 6 tradable asset types are split in two: a **`*_master`** tab holds each instrument once (name, codes, ISIN, subcategory, price formula), and the asset tab holds one row per (account, instrument) pointing at it with `master_id`. A fund held in two accounts is one master row + two holding rows. A sheet from before Dec 2026 is converted once, in this order: (1) paste the new `gas/*.gs` and deploy a **new version** of the web app, (2) paste the new `import_from_tradebook.gs` into the separate Tradebook project, (3) push the `js/` changes, (4) run `migrateToMastersPlan()`, then `migrateToMastersApply()` (gas/migrate_masters.gs — it makes a backup copy first).
 
 | Tab | Purpose |
 |-----|---------|
 | `categories` | Asset categories (read by app for subcategory lookup) |
 | `subcategories` | Subcategory rows per category |
 | `manual_prices` | Manual / script-fetched prices for physical assets and real estate |
-| `equity_funds` | MF asset master |
-| `equity_transactions` | MF buy/sell/switch transactions |
-| `debt_hybrid_funds` | Debt & hybrid MF asset master |
+| `equity_funds_master` | Each equity fund once: name, fund house, code, ISIN, AMFI code, subcategory, `current_nav` formula |
+| `equity_funds` | Who holds which fund: one row per (account, fund) — `account_id`, `master_id`, `is_active` |
+| `equity_transactions` | MF buy/sell transactions (`fund_id` = the row in `equity_funds`) |
+| `debt_hybrid_funds_master` / `debt_hybrid_funds` | Debt & hybrid funds — same split |
 | `debt_hybrid_transactions` | Debt/hybrid transactions |
-| `indian_stock_assets` | Indian equity stock master |
-| `indian_stock_transactions` | Indian stock transactions |
-| `us_stock_assets` | US stock master |
-| `us_stock_transactions` | US stock transactions |
-| `crypto_assets` | Crypto coin master |
+| `indian_equity_stocks_master` / `indian_equity_stocks_assets` | Indian stocks — same split (`strategy` stays per account) |
+| `indian_equity_stocks_transactions` | Indian stock transactions |
+| `us_equity_master` / `us_equity_assets` | US shares & ETFs — same split |
+| `us_equity_transactions` | US transactions |
+| `crypto_master` / `crypto_assets` | Crypto — same split |
 | `crypto_transactions` | Crypto transactions |
-| `precious_metal_etf_assets` | Digital gold/silver ETF master |
+| `precious_metal_etf_master` / `precious_metal_etf_assets` | Gold/silver ETFs — same split |
 | `precious_metal_etf_transactions` | ETF transactions |
 | `precious_metal_physical_assets` | Physical gold/silver master |
 | `precious_metal_physical_transactions` | Physical transactions |
@@ -106,7 +109,7 @@ These tabs are auto-created by `setupAllSheets`. Key ones to know:
 
 ### Streams with sheet formulas (auto-updating)
 
-These streams have a `current_price` or `current_nav` column in the asset sheet tab — put a GOOGLEFINANCE formula there:
+These streams have a `current_price` or `current_nav` column on their **`*_master`** tab (one formula per instrument, shared by every account). The app writes it when an instrument is added; the formulas below are for reference:
 
 | Stream | Column | Example formula |
 |--------|--------|-----------------|
