@@ -192,6 +192,7 @@ function appendRow(sheetName, row, requestId) {
     sheet.appendRow(vzCoerceDates_(sheetName, headers.map(h => String(h).trim()), [rowData], ss.getSpreadsheetTimeZone())[0]);
     const newRowNum = sheet.getLastRow();
     writePriceFormula(sheet, sheetName, headers, newRowNum);
+    vzStyleNewRows_(sheet, newRowNum, 1);   // same look as the rows above (stylize_sheets.gs)
     SpreadsheetApp.flush();   // commit before the next waiting insert reads MAX(id)
     if (cache) cache.put(seenKey, String(newId), 21600);   // remembered for 6 hours
     return newId;
@@ -283,6 +284,7 @@ function upsertBySourceRef(sheetName, items) {
         updated++;
       } else {
         const all = Object.assign({}, it.onInsert || {}, f, { id: ids.next(), created_at: new Date().toISOString() });
+        all.source_ref = String(f.source_ref).trim();   // stored as text even when the importer sent a number
         const arr = headers.map(h => (all[h] !== undefined ? all[h] : ''));
         const obj = vzRowObj_(headers, arr);
         vzAssertRow_(ctx, sheetName, obj, null);
@@ -294,8 +296,12 @@ function upsertBySourceRef(sheetName, items) {
     // One block write for updates (transaction tabs hold no formulas), one for inserts.
     if (updated) sheet.getRange(2, 1, data.length - 1, headers.length).setValues(vzCoerceDates_(sheetName, headers, data.slice(1), tz));
     if (inserts.length) {
-      vzEnsureRows_(sheet, sheet.getLastRow() + inserts.length);
-      sheet.getRange(sheet.getLastRow() + 1, 1, inserts.length, headers.length).setValues(vzCoerceDates_(sheetName, headers, inserts, tz));
+      const firstNew = sheet.getLastRow() + 1;
+      vzEnsureRows_(sheet, firstNew + inserts.length - 1);
+      // Order ids stay TEXT (as the older rows are): a digits-only id in a plain cell would turn into a number.
+      sheet.getRange(firstNew, refCol + 1, inserts.length, 1).setNumberFormat('@');
+      sheet.getRange(firstNew, 1, inserts.length, headers.length).setValues(vzCoerceDates_(sheetName, headers, inserts, tz));
+      vzStyleNewRows_(sheet, firstNew, inserts.length);
     }
     const dateCol = headers.indexOf('txn_date');
     if (dateCol >= 0 && sheet.getLastRow() > 1) sheet.getRange(2, dateCol + 1, sheet.getLastRow() - 1, 1).setNumberFormat('yyyy-mm-dd');
