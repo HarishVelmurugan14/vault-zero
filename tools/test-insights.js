@@ -735,7 +735,7 @@ function testGuide() {
   check(inLessons.every(k => guide[k]) && Object.keys(guide).every(k => inLessons.includes(k)), 'guide: every entry is in exactly the lessons');
   const ids = [...fs.readFileSync(path.join(ROOT, 'js/fund-engine.js'), 'utf8').matchAll(/^\s+id: '([a-z_]+)',/gm)].map(m => m[1]);
   check(ids.length >= 16 && ids.every(id => patterns[id]), 'guide: every pattern card has a note', ids.filter(id => !patterns[id]).join(', '));
-  const src = ['factsheet', 'happening', 'trends', 'attribution', 'positions', 'tax', 'allocation']
+  const src = ['factsheet', 'happening', 'trends', 'attribution', 'positions', 'tax', 'allocation', 'basic']
     .map(f => fs.readFileSync(path.join(ROOT, `js/${f}.js`), 'utf8')).join('\n');
   const used = [...src.matchAll(/(?:`|'[a-z-]*'),\s*'[a-z-]*',\s*'([a-z_]+)'(?=[,)\s])/g)].map(m => m[1]);
   check(used.length >= 25 && used.every(k => guide[k]), 'guide: every card ⓘ key has an entry', used.filter(k => !guide[k]).join(', '));
@@ -751,6 +751,94 @@ function testGuide() {
     lessons.filter(l => !ownLesson(l))]).replace(/Buy timing|Avg buy gap/g, '');   // card labels, not advice
   const advice = text.match(/\b(should|consider|recommend|review|buy|sell)\b/gi);
   check(!advice, 'guide: no advice wording', (advice || []).join(', '));
+}
+
+// ── Basic (returns + money in by month) ───────────────────────────────────────
+
+function testBasic() {
+  const Y = c => run(`basicYardstick(${JSON.stringify(c)})`);
+  check(Y({ cat: 5, key: 'debt_hybrid_funds|1', name: 'Liquid' }).kind === 'fd', 'basic: debt funds → FD yardstick');
+  check(Y({ cat: 4, key: 'real_estate_assets|1', name: 'Plot' }).code === 'nifty50', 'basic: land → Nifty 50');
+  check(Y({ cat: 3, key: 'us_equity_assets|1', name: 'Apple Inc' }).code === 'voo', 'basic: US single stock → S&P 500');
+  check(Y({ cat: 3, key: 'us_equity_assets|2', name: 'Invesco QQQM' }).code === 'qqqm', 'basic: QQQM → Nasdaq 100');
+  check(Y({ cat: 8, key: 'precious_metal_physical_assets|1', name: 'Coin', metal: 'silver' }).code === 'silver', 'basic: physical silver → silver');
+  check(Y({ cat: 8, key: 'precious_metal_physical_assets|2', name: 'Coin', metal: 'gold' }).code === 'gold', 'basic: physical gold → gold');
+  check(Y({ cat: 1, key: 'equity_funds|1', name: 'Nippon India Small Cap Fund' }).code === 'smallcap250', 'basic: small cap fund → Smallcap 250');
+  check(Y({ cat: 9, key: 'crypto_assets|1', name: 'Ethereum' }).code === 'btc', 'basic: crypto → Bitcoin');
+  check(Y({ cat: 1, key: 'equity_funds|9', name: 'Tata Nifty Manufacturing Index Fund' }) === null, 'basic: thematic index fund → no yardstick');
+
+  const series = { nifty50: [{ d: '2025-01-10', v: 100 }, { d: '2025-06-10', v: 110 }, { d: '2026-11-30', v: 150 }],
+                   smallcap250: [{ d: '2025-01-10', v: 50 }, { d: '2025-06-10', v: 40 }, { d: '2026-11-30', v: 60 }] };
+  const ser = JSON.stringify(series);
+  const twin = run(`basicTwinValue([{ d: '2025-01-10', inr: -1000 }, { d: '2025-06-10', inr: -1100 }], { kind: 'index', code: 'nifty50' }, ${ser}, '2026-11-30')`);
+  check(Math.abs(twin - (10 * 150 + 10 * 150)) < 1e-6, 'basic: index twin = units bought at each day\'s value × end value', twin);
+  const fd = run(`basicTwinValue([{ d: '2025-11-30', inr: -1000 }], { kind: 'fd' }, {}, '2026-11-30')`);
+  check(Math.abs(fd - 1062.5) < 1e-6, 'basic: FD twin grows at 6.25% a year', fd);
+  check(run(`basicTwinValue([{ d: '2024-01-01', inr: -1000 }], { kind: 'index', code: 'nifty50' }, ${ser}, '2026-11-30')`) === null,
+        'basic: an index value missing on a purchase day → no comparison');
+  const sale = run(`basicTwinValue([{ d: '2025-01-10', inr: -1000 }, { d: '2025-06-10', inr: 550 }], { kind: 'index', code: 'nifty50' }, ${ser}, '2026-11-30')`);
+  check(Math.abs(sale - (10 - 5) * 150) < 1e-6, 'basic: money taken out takes the twin\'s units out too', sale);
+
+  const pos = (key, name, cat, price, txns, extra = {}) => Object.assign({ key, name, cat, sub: extra.sub || 0, account: 1, price, kind: '', metal: 'gold', priceUsd: 0, txns }, extra);
+  const T = (d, buy, qty, inr) => ({ d, buy, qty, usd: 0, inr });
+  const positions = [
+    pos('equity_funds|1', 'Nippon India Small Cap Fund', 1, 30, [T('2025-01-10', true, 20, 1000), T('2025-06-10', true, 27.5, 1100)], { sub: 103 }),
+    pos('equity_funds|2', 'Navi Nifty 50 Index Fund', 1, 12, [T('2026-10-01', true, 100, 1000)], { sub: 106 }),
+    pos('debt_hybrid_funds|1', 'ICICI Liquid', 5, 110, [T('2025-11-30', true, 10, 1000)], { sub: 501 }),
+    pos('crypto_assets|1', 'Bitcoin', 9, 0, [T('2025-01-10', true, 1, 500), T('2025-03-01', false, 1, 800)]),   // closed: booked 300
+  ];
+  const statics = [{ key: 'epf_assets|1', name: 'Zoho EPF', cat: 6, sub: 0, account: 1, invested: 800000, value: 867200, kind: 'epf' },
+                   { key: 'bank_assets|1', name: 'HDFC', cat: 7, sub: 0, account: 1, invested: 50000, value: 50000, kind: 'bank' }];
+  const snapEnd = { d: '2026-11-30', values: { 'equity_funds|1': 1400, 'debt_hybrid_funds|1': 1080 } };   // Navi: bought after → not in it
+  const R = run(`computeBasicLeaves(${JSON.stringify(positions)}, ${JSON.stringify(statics)}, ${JSON.stringify(snapEnd)}, ${ser}, '2026-12-15')`);
+  const L = k => R.leaves.find(l => l.key === k);
+  check(R.leaves.filter(l => !l.closed).length === 5 && !L('crypto_assets|1') && L('crypto_assets|1#closed').closed &&
+        L('crypto_assets|1#closed').flows.length === 2, 'basic: a closed holding is not a row; its money rides along for XIRR', R.leaves.map(l => l.key));
+  check(Math.abs(R.booked - 300) < 1e-6, 'basic: booked = profit taken by sales', R.booked);
+  const sc = L('equity_funds|1');
+  check(sc.invested === 2100 && sc.value === 47.5 * 30 && Math.abs(sc.gain - (1425 - 2100)) < 1e-6, 'basic: invested / value / gain', [sc.invested, sc.value, sc.gain]);
+  check(sc.xirr !== null && sc.xirr < 0, 'basic: XIRR once a year old (a loss here)', sc.xirr);
+  check(sc.vs && Math.abs(sc.vs.twinE - (20 + 27.5) * 60) < 1e-6 && Math.abs(sc.vs.gap - (1400 - 2850)) < 1e-6 && sc.yard.label === 'Nifty Smallcap 250',
+        'basic: vs its own index at the last snapshot', sc.vs);
+  const navi = L('equity_funds|2');
+  check(navi.xirr === null && navi.xirrFrom === '2027-10-01', 'basic: XIRR shown from a year after the first purchase', navi.xirrFrom);
+  check(navi.vs === null && /new since the last snapshot/.test(navi.vsWhy), 'basic: bought after the snapshot → no comparison yet', navi.vsWhy);
+  const debt = L('debt_hybrid_funds|1');
+  check(debt.vs && Math.abs(debt.vs.twinE - 1062.5) < 1e-6 && Math.abs(debt.vs.gap - (1080 - 1062.5)) < 1e-6, 'basic: debt fund vs FD', debt.vs);
+  const epf = L('epf_assets|1');
+  check(epf.static === 'epf' && Math.abs(epf.absPct - 67200 / 800000) < 1e-9 && epf.vs === null && epf.xirr === null, 'basic: EPF numbers only', epf);
+  check(L('bank_assets|1').absPct === null && L('bank_assets|1').gain === 0, 'basic: bank = value only');
+
+  const G = run(`computeBasicGroup(${JSON.stringify(R.leaves)}, '2026-12-15')`);
+  const Gheld = run(`computeBasicGroup(${JSON.stringify(R.leaves.filter(l => !l.closed))}, '2026-12-15')`);
+  check(G.xirr > Gheld.xirr && G.invested === Gheld.invested && G.value === Gheld.value,
+        'basic: a closed holding\'s profit counts in the group XIRR, not in invested / value', [G.xirr, Gheld.xirr]);
+  check(Math.abs(G.invested - (2100 + 1000 + 1000 + 800000 + 50000)) < 1e-6 && Math.abs(G.value - (1425 + 1200 + 1100 + 867200 + 50000)) < 1e-6, 'basic: group sums everything', [G.invested, G.value]);
+  check(G.compared === 2 && G.comparable === 3 && G.vs.label === 'each one\'s own yardstick' && Math.abs(G.vs.gap - (sc.vs.gap + debt.vs.gap)) < 1e-6,
+        'basic: group gap = sum over holdings with a comparison; mixed label', G.vs);
+  check(G.first === '2025-01-10' && G.xirr !== null, 'basic: group held-for and XIRR from its oldest holding', [G.first, G.xirr]);
+  const funds = run(`computeBasicGroup(${JSON.stringify([sc])}, '2026-12-15')`);
+  check(funds.vs.label === 'Nifty Smallcap 250', 'basic: one yardstick → its name');
+
+  // sold out and bought again: the row covers the current period; the old one feeds the group XIRR only
+  const again = [pos('equity_funds|7', 'Nippon India Small Cap Fund', 1, 11, [T('2023-01-10', true, 10, 1000), T('2024-01-10', false, 10, 1500), T('2026-11-20', true, 10, 1000)], { sub: 103 })];
+  const RA = run(`computeBasicLeaves(${JSON.stringify(again)}, [], ${JSON.stringify(snapEnd)}, ${ser}, '2026-12-15')`);
+  const cur = RA.leaves.find(l => !l.closed), old = RA.leaves.find(l => l.closed);
+  check(cur.flows.length === 1 && cur.first === '2026-11-20' && cur.xirr === null && cur.xirrFrom === '2027-11-20' && old && old.flows.length === 2,
+        'basic: a re-bought holding: its row starts at the new purchase; the old period is closed', [cur.flows, cur.xirrFrom, old && old.flows]);
+  // the last snapshot valued it at cost (no price) → no comparison
+  const RC = run(`computeBasicLeaves(${JSON.stringify(positions.slice(0, 1))}, [], ${JSON.stringify(Object.assign({}, snapEnd, { atCost: { 'equity_funds|1': true } }))}, ${ser}, '2026-12-15')`);
+  check(RC.leaves[0].vs === null && /at cost/.test(RC.leaves[0].vsWhy), 'basic: at cost in the snapshot → no comparison', RC.leaves[0].vsWhy);
+  check(run(`basicSnapEnd({ months: [{ d: '2026-10-31' }, { d: '2026-11-30' }], assets: [{ t: 'equity_funds', id: 1 }], rows: [[1, 0, 100, 100, 1, 1], [0, 0, 90, 95, 0, 1]] }).atCost['equity_funds|1']`) === true,
+        'basic: snapshot end keeps the at-cost flag');
+
+  const ledgers = [{ key: 'epf_assets|1', name: 'Zoho EPF', cat: 6, sub: 0, account: 1, entries: [{ d: '2026-11-15', inr: 3600 }, { d: '2026-11-30', inr: -1000 }, { d: '2024-01-01', inr: 5000 }] }];
+  const M = run(`computeBasicMonthly(${JSON.stringify(positions)}, ${JSON.stringify(ledgers)}, '2026-12-15')`);
+  check(M.months.length === 12 && M.months[0] === '2026-01' && M.months[11] === '2026-12', 'basic: last 12 calendar months', M.months);
+  check(M.total['2026-10'].in === 1000 && M.total['2026-11'].in === 3600 && M.total['2026-11'].out === 1000, 'basic: purchases in, EPF contributions in, withdrawals out', [M.total['2026-10'], M.total['2026-11']]);
+  check(!M.leaves.some(l => l.key === 'crypto_assets|1'), 'basic: months outside the window are left out');
+  const late = run(`computeBasicMonthly(${JSON.stringify([pos('equity_funds|3', 'X', 1, 1, [T('2026-03-02', true, 1, 500), T('2026-03-20', false, 1, 700)])])}, [], '2026-12-15')`);
+  check(late.total['2026-03'].in === 500 && late.total['2026-03'].out === 700, 'basic: a sale shows under taken out, not netted', late.total['2026-03']);
 }
 
 // ── Allocation bands ──────────────────────────────────────────────────────────
@@ -834,5 +922,6 @@ testTaxEstimate();
 testTaxFixes();
 testGuide();
 testAllocation();
+testBasic();
 console.log(`\nRESULT: ${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

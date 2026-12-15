@@ -538,6 +538,36 @@ function drawCharts(chartsArea, rawData) {
   chartsArea.appendChild(buildPortfolioHero(agg));
   chartsArea.appendChild(buildMetricStrip(agg));
 
+  // Basic (js/basic.js — a few plain numbers) or Advanced (every tab below), remembered per device.
+  const mode = insightsMode();
+  const modes = document.createElement('div');
+  modes.className = 'insights-mode';
+  modes.setAttribute('role', 'group');
+  modes.setAttribute('aria-label', 'Insights view');
+  [['basic', 'Basic'], ['advanced', 'Advanced']].forEach(([id, label]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'insights-mode-btn' + (id === mode ? ' active' : '');
+    b.setAttribute('aria-pressed', String(id === mode));
+    b.textContent = label;
+    b.addEventListener('click', () => {
+      if (id === insightsMode()) return;
+      setInsightsMode(id);
+      _insightsCharts.forEach(c => { try { c.destroy(); } catch (_) {} });
+      _insightsCharts = [];
+      drawCharts(chartsArea, rawData);
+    });
+    modes.appendChild(b);
+  });
+  chartsArea.appendChild(modes);
+  if (mode === 'basic') {
+    const basic = document.createElement('div');
+    basic.id = 'insights-tab-content';
+    chartsArea.appendChild(basic);
+    renderBasicTab(basic, rawData);
+    return;
+  }
+
   // Secondary nav (sub-tabs)
   const nav = document.createElement('div');
   nav.className = 'insights-subnav';

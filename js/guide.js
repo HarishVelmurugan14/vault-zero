@@ -7,6 +7,18 @@
 // what: what the card shows · how: how it is worked out · read: how to read it
 
 const GUIDE = {
+  basic_returns: {
+    title: 'Returns (Basic)',
+    what: 'For everything you hold, by category → subcategory → holding: what you put in, what it is worth, the gain, how long you have held it, your yearly return (XIRR) and how the same money would have done in a simple yardstick.',
+    how: 'Invested = the cost of the units you hold now (average cost, as on Holdings); Gain = value − invested; Abs % = gain ÷ invested. Held for = since the first purchase of what you hold now. XIRR = the yearly rate that turns every rupee you put in (on its own date) and took out into today\'s value — shown once the first purchase is a year old. Yardstick = the same rupees on the same days put into: the matching index for funds and stocks, S&P 500 / Nasdaq 100 for US, the gold or silver price for metals, Bitcoin for crypto, Nifty 50 for land, an FD at 6.25% a year for debt funds; both sides valued at the last snapshot. EPF shows its numbers only; bank its balance. Booked from sales = profit already taken when units were sold.',
+    read: 'Ahead = your holdings are worth more than the same money in the yardstick would be; behind = less. Abs % ignores time; XIRR does not, so a newer holding can show a small Abs % but a fair XIRR. A category row adds up everything under it; its yardstick gap is the sum of its holdings\' gaps.',
+  },
+  basic_monthly: {
+    title: 'Money put in, by month',
+    what: 'How much you put in (and took out) in each of the last 12 months, and where it went: category → subcategory → holding.',
+    how: 'Every purchase counts in the month of its date — SIP instalments and one-off amounts alike; sales show under Taken out, not netted. EPF counts contributions in and withdrawals out; interest is left out because it is not money you put in. US amounts are in ₹ at the rate you paid. Under All accounts every account adds up.',
+    read: 'An empty or short bar is a month with less money in than usual; the 12-month average gives the usual level.',
+  },
   fund: {
     title: 'Fund headline',
     what: 'Everything you invest for growth, treated as one mutual fund you run yourself: its value today, the change since the last snapshot, and its return over 1 month to 3 years, each next to Nifty 50.',
@@ -306,6 +318,14 @@ const GUIDE_GLOSSARY = [
 // ── Lessons (Guide tab order = the tabs, left to right) ───────────────────────
 
 const GUIDE_LESSONS = [
+  {
+    title: '0 · Basic',
+    intro: [
+      'Basic answers one question: is it going well? It shows what you put in, what it is worth, your yearly return and how the same money would have done in a simple yardstick — for everything you hold, plus how much went in each month.',
+      'Everything else (factsheet, trends, attribution, positions, allocation, tax …) is under Advanced.',
+    ],
+    keys: ['basic_returns', 'basic_monthly'],
+  },
   {
     title: '1 · Start here',
     intro: [

@@ -720,3 +720,14 @@ html[data-theme="modern"] .goal-manage-hint { color: var(--text-sub); font-size:
   /* Two filter columns don't fit here: one per row, labels in full. */
   html[data-theme="modern"] .insights-filter-bar { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Insights → Basic */
+html[data-theme="modern"] .insights-mode { background: var(--fill); border: none; border-radius: 11px; padding: 2px; gap: 0; }
+html[data-theme="modern"] .insights-mode-btn { color: var(--text); font-weight: 500; padding: 6px 22px; border-radius: 9px; }
+html[data-theme="modern"] .insights-mode-btn:hover { background: var(--fill-2); }
+html[data-theme="modern"] .insights-mode-btn.active {
+  background: var(--seg-on); color: var(--text); font-weight: 600;
+  box-shadow: 0 0 0 0.5px rgba(0,0,0,0.04), 0 1px 1px rgba(0,0,0,0.04), 0 3px 8px rgba(0,0,0,0.10);
+}
+html[data-theme="modern"] .basic-bar-track { background: var(--fill); }
+html[data-theme="modern"] .basic-table td, html[data-theme="modern"] .basic-table th { padding-left: 9px; padding-right: 9px; }

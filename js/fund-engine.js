@@ -1820,3 +1820,171 @@ function computeManagerNote(points, navs, names, sleeves = [], benchLabel = 'Nif
   }
   return { month: p.month, d: p.d, lines };
 }
+
+
+// ── Basic (Insights → Basic) ──────────────────────────────────────────────────
+// Plain "is it going well" numbers for EVERY holding (not only the fund): invested, value, gain,
+// absolute %, held for, XIRR (once a year old) and the same money in each holding's own yardstick.
+// Yardsticks (the user's choice, Dec 2026): each market type → its own index (BENCHMARK_MAP; US
+// single stocks → S&P 500; physical gold / silver → gold / silver); land → Nifty 50; debt & hybrid
+// funds → an FD at BASIC_FD_RATE; EPF and bank → numbers only.
+
+const BASIC_FD_RATE = 0.0625;
+const BASIC_XIRR_DAYS = 365;            // XIRR only once the first purchase is this old
+
+// The yardstick of one holding → { kind: 'index', code, label } | { kind: 'fd', label } | null.
+function basicYardstick(pos) {
+  const cat = Number(pos.cat);
+  if (cat === 5) return { kind: 'fd', label: 'FD at ' + (BASIC_FD_RATE * 100).toFixed(2).replace(/0$/, '') + '%' };
+  let code = null;
+  if (cat === 4) code = 'nifty50';
+  else if (cat === 8 && /physical/.test(String(pos.key))) code = pos.metal === 'silver' ? 'silver' : 'gold';
+  else code = benchmarkFor(cat, pos.name) || (cat === 3 ? 'voo' : null);
+  return code && BENCHMARKS[code] ? { kind: 'index', code, label: BENCHMARKS[code].label } : null;
+}
+
+// The latest snapshot: its as-of day and each holding's value then ('table|id' → ₹).
+function basicSnapEnd(snap) {
+  const months = (snap && snap.months) || [], assets = (snap && snap.assets) || [];
+  if (!months.length) return null;
+  const mi = months.length - 1, values = {}, atCost = {};
+  ((snap && snap.rows) || []).forEach(r => {
+    if (r[0] !== mi || !assets[r[1]]) return;
+    const k = assets[r[1]].t + '|' + assets[r[1]].id;
+    values[k] = (values[k] || 0) + parseFloat(r[3] || 0);
+    if (Number(r[4]) === 1) atCost[k] = true;                         // no price that month: valued at cost
+  });
+  return { d: months[mi].d, values, atCost };
+}
+
+// The same cash flows put into the yardstick, valued on `end`. flows: [{ d, inr }] (a purchase
+// is negative, money taken out positive) → ₹, or null when an index value is missing for a day.
+function basicTwinValue(flows, yard, series, end) {
+  if (!yard) return null;
+  if (yard.kind === 'fd') {
+    return flows.reduce((x, f) => x + (-f.inr) * Math.pow(1 + BASIC_FD_RATE, daysApart(f.d, end) / 365), 0);
+  }
+  const navs = computeBenchNavs(series, yard.code, flows.map(f => ({ d: f.d })).concat([{ d: end }]));
+  if (navs.some(v => !(v > 0))) return null;
+  const navEnd = navs[navs.length - 1];
+  return flows.reduce((x, f, i) => x + (-f.inr / navs[i]) * navEnd, 0);
+}
+
+// XIRR of flows plus a closing value on `end`, only when the first flow is a year old.
+//   → { xirr } or { from: the day it appears }
+function basicXirr(flows, value, end) {
+  if (!flows.length) return { xirr: null, from: '' };
+  const first = flows.reduce((m, f) => (f.d < m ? f.d : m), flows[0].d);
+  if (daysApart(first, end) < BASIC_XIRR_DAYS) {
+    const t = isoToDate(first); t.setDate(t.getDate() + BASIC_XIRR_DAYS);
+    return { xirr: null, from: localYMD(t) };
+  }
+  const cfs = flows.map(f => ({ amount: f.inr, date: isoToDate(f.d) }));
+  if (Math.abs(value) > 1e-9) cfs.push({ amount: value, date: isoToDate(end) });
+  return { xirr: computeXIRR(cfs), from: '' };
+}
+
+// positions: buildPositionInputs output (any category); statics: EPF / bank rows
+// [{ key, name, cat, sub, account, invested, value, kind: 'epf' | 'bank' }]; snapEnd: basicSnapEnd;
+// series: computeBenchSeries. → { leaves, booked, asOf }
+//   leaf: { key, name, cat, sub, account, invested, value, gain, absPct, first, days, flows,
+//           xirr, xirrFrom, yard, vs: { valueE, twinE, gap } | null, vsWhy, static }
+// Holdings held now are leaves; booked = profit already taken by sales (held or closed).
+function computeBasicLeaves(positions, statics, snapEnd, series, today) {
+  const leaves = [];
+  let booked = 0;
+  const asOf = snapEnd ? snapEnd.d : '';
+  const closedLeaf = (pos, flows) => ({ key: pos.key + '#closed', name: pos.name, cat: pos.cat, sub: pos.sub, account: pos.account,
+    invested: 0, value: 0, gain: 0, absPct: null, unpriced: false, first: '', days: 0, flows, xirr: null, xirrFrom: '',
+    yard: null, vs: null, vsWhy: '', static: '', closed: true });
+  positions.forEach(pos => {
+    const pnl = computePositionPnL(pos, today);
+    booked += pnl.realized;
+    const all = computePositionLedger(pos).flows;
+    // Sold out completely: not a row, but its money still counts in the category / total XIRR.
+    if (!pnl.open) { if (all.length) leaves.push(closedLeaf(pos, all)); return; }
+    // Sold out once and bought again: the row covers the current holding period only; the earlier
+    // period goes to the category / total XIRR like a closed holding.
+    const since = pnl.openSince || pnl.first;
+    const flows = all.filter(f => f.d >= since), earlier = all.filter(f => f.d < since);
+    if (earlier.length) leaves.push(closedLeaf(pos, earlier));
+    const x = basicXirr(flows, pnl.value, today);
+    const yard = basicYardstick(pos);
+    let vs = null, vsWhy = '';
+    if (!yard) vsWhy = 'no index for this type';
+    else if (!snapEnd) vsWhy = 'needs a snapshot';
+    else if (!(pos.key in snapEnd.values) || flows[0].d > asOf) vsWhy = 'new since the last snapshot';
+    else if (snapEnd.atCost && snapEnd.atCost[pos.key]) vsWhy = 'at cost in the last snapshot (no price)';
+    else {
+      const upto = flows.filter(f => f.d <= asOf);
+      const twinE = basicTwinValue(upto, yard, series, asOf);
+      if (twinE === null) vsWhy = 'index value missing for a purchase day';
+      else vs = { valueE: snapEnd.values[pos.key], twinE, gap: snapEnd.values[pos.key] - twinE };
+    }
+    leaves.push({ key: pos.key, name: pos.name, cat: pos.cat, sub: pos.sub, account: pos.account,
+                  invested: pnl.cost, value: pnl.value, gain: pnl.value - pnl.cost, absPct: pnl.cost > 0 ? (pnl.value - pnl.cost) / pnl.cost : null,
+                  unpriced: pnl.unpriced, first: pnl.openSince || pnl.first, days: pnl.days, flows,
+                  xirr: x.xirr, xirrFrom: x.from, yard, vs, vsWhy, static: '' });
+  });
+  (statics || []).forEach(s => {
+    if (!(Math.abs(s.value) > 0) && !(Math.abs(s.invested) > 0)) return;
+    leaves.push({ key: s.key, name: s.name, cat: s.cat, sub: s.sub || 0, account: s.account,
+                  invested: s.invested, value: s.value, gain: s.value - s.invested,
+                  absPct: s.kind === 'epf' && s.invested > 0 ? (s.value - s.invested) / s.invested : null,
+                  unpriced: false, first: '', days: 0, flows: [], xirr: null, xirrFrom: '', yard: null, vs: null,
+                  vsWhy: s.kind === 'epf' ? 'EPF: numbers only' : s.kind === 'cash' ? 'cash' : 'value only', static: s.kind });
+  });
+  return { leaves, booked, asOf };
+}
+
+// One row from a set of leaves (a subcategory, a category, everything): sums, held for = since
+// the earliest first purchase, XIRR of all their flows (EPF / bank have none), and the yardstick
+// gap summed over the leaves that have one. label: the common yardstick, else 'each one's own'.
+function computeBasicGroup(all, today) {
+  const leaves = all.filter(l => !l.closed);                          // closed: flows only (XIRR)
+  const sum = f => leaves.reduce((x, l) => x + f(l), 0);
+  const invested = sum(l => l.invested), value = sum(l => l.value);
+  const flowing = all.filter(l => l.flows.length);
+  const firsts = leaves.filter(l => l.flows.length).map(l => l.first).filter(Boolean).sort();
+  const x = basicXirr(flowing.flatMap(l => l.flows), flowing.reduce((s, l) => s + l.value, 0), today);
+  const compared = leaves.filter(l => l.vs);
+  const labels = [...new Set(compared.map(l => l.yard.label))];
+  return {
+    invested, value, gain: value - invested,
+    absPct: invested > 0 && !leaves.every(l => l.static === 'bank' || l.static === 'cash') ? (value - invested) / invested : null,   // balances only → no %
+    first: firsts[0] || '', days: firsts[0] ? daysApart(firsts[0], today) : 0,
+    xirr: flowing.length ? x.xirr : null, xirrFrom: flowing.length ? x.from : '',
+    vs: compared.length ? { gap: compared.reduce((s, l) => s + l.vs.gap, 0), valueE: compared.reduce((s, l) => s + l.vs.valueE, 0),
+                            twinE: compared.reduce((s, l) => s + l.vs.twinE, 0), label: labels.length === 1 ? labels[0] : 'each one\'s own yardstick' } : null,
+    compared: compared.length, comparable: leaves.filter(l => l.yard).length, count: leaves.length,
+    hasStatic: leaves.some(l => l.static), unpriced: leaves.filter(l => l.unpriced).length,
+  };
+}
+
+// Money put in / taken out per calendar month, over the last `n` months ending with today's.
+// positions' purchases / sales, plus EPF contributions / withdrawals (statics with entries:
+// [{ key, name, cat, sub, account, entries: [{ d, inr }] }], + in, − out; interest left out).
+//   → { months: ['yyyy-mm' oldest first], total: { m: { in, out } }, leaves: [{ key, name, cat, sub, account, by: { m: { in, out } } }] }
+function computeBasicMonthly(positions, ledgers, today, n = 12) {
+  const months = [];
+  for (let i = n - 1; i >= 0; i--) months.push(monthShift(today.slice(0, 7), -i));
+  const inRange = new Set(months);
+  const total = {}; months.forEach(m => { total[m] = { in: 0, out: 0 }; });
+  const leaves = [];
+  const add = (leaf, m, inr) => {
+    if (!inRange.has(m) || !inr) return;
+    const cell = leaf.by[m] = leaf.by[m] || { in: 0, out: 0 };
+    if (inr > 0) { cell.in += inr; total[m].in += inr; } else { cell.out += -inr; total[m].out += -inr; }
+  };
+  positions.forEach(pos => {
+    const leaf = { key: pos.key, name: pos.name, cat: pos.cat, sub: pos.sub, account: pos.account, by: {} };
+    pos.txns.forEach(t => add(leaf, String(t.d).slice(0, 7), t.buy ? t.inr : -t.inr));
+    if (Object.keys(leaf.by).length) leaves.push(leaf);
+  });
+  (ledgers || []).forEach(s => {
+    const leaf = { key: s.key, name: s.name, cat: s.cat, sub: s.sub || 0, account: s.account, by: {} };
+    (s.entries || []).forEach(e => add(leaf, String(e.d).slice(0, 7), e.inr));
+    if (Object.keys(leaf.by).length) leaves.push(leaf);
+  });
+  return { months, total, leaves };
+}
