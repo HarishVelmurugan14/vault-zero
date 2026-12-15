@@ -197,6 +197,7 @@ function appendRow(sheetName, row, requestId) {
     if (newMaster) vzWriteMaster_(ss, VZ_MASTERS[sheetName].master, newMaster);
 
     const headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
+    vzRequireMovedColumn_(sheetName, headers, [row]);
 
     // PRIMARY KEY: next value of the table's sequence (never reuses a deleted id), assigned
     // here — never by the client.
@@ -247,6 +248,7 @@ function updateRows(sheetName, updates) {
   withWriteLock_(() => {
     const data = sheet.getDataRange().getValues();
     const headers = data[0];
+    vzRequireMovedColumn_(sheetName, headers, (updates || []).map(u => u.data));
     const idCol = headers.indexOf('id');
     const ctx = vzCtx_(ss);
     const writes = [];
@@ -290,6 +292,7 @@ function upsertBySourceRef(sheetName, items) {
     const data = sheet.getDataRange().getValues();
     const headers = data[0].map(h => String(h).trim());
     const refCol = headers.indexOf('source_ref'), idCol = headers.indexOf('id');
+    vzRequireMovedColumn_(sheetName, headers, (items || []).map(it => it.fields));
     if (refCol < 0) throw new Error(sheetName + ' has no source_ref column — run cleanupVaultZeroApply() first.');
     const tz = ss.getSpreadsheetTimeZone();
     const ctx = vzCtx_(ss);
@@ -498,6 +501,39 @@ function migrateAddAccounts() {
   Logger.log('Accounts migration complete.');
 }
 
+// Transaction tabs that can carry moved_amount (Insights → Basic → Money put in): the ₹ of a purchase
+// or sale that only moved between holdings — a switch or an STP step. Blank = none.
+const MOVED_TXN_TABLES = ['equity_transactions', 'debt_hybrid_transactions', 'indian_equity_stocks_transactions',
+  'us_equity_transactions', 'precious_metal_etf_transactions', 'precious_metal_physical_transactions',
+  'crypto_transactions', 'real_estate_transactions'];
+
+// A value for moved_amount on a tab without the column would be dropped silently (writes keep only
+// the tab's own columns) — refuse instead, so nothing typed is lost.
+function vzRequireMovedColumn_(sheetName, headers, rows) {
+  if (MOVED_TXN_TABLES.indexOf(sheetName) < 0) return;
+  if (headers.map(h => String(h).trim()).indexOf('moved_amount') >= 0) return;
+  if ((rows || []).some(r => r && !vzBlank_(r.moved_amount))) {
+    throw new Error(sheetName + ' has no moved_amount column yet — run ensureMovedColumns() in the VaultZero Apps Script project, then save again');
+  }
+}
+
+// Surgical, run once: adds a moved_amount column (before notes) to each transaction tab that has
+// none. Existing rows stay blank (= normal). Safe to run again.
+function ensureMovedColumns() {
+  const ss = getSpreadsheet();
+  withWriteLock_(() => MOVED_TXN_TABLES.forEach(t => {
+    const sh = ss.getSheetByName(t);
+    if (!sh || sh.getLastColumn() < 1) { Logger.log(t + ': not found — skipped'); return; }
+    const h = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(x => String(x).trim());
+    if (h.indexOf('moved_amount') >= 0) { Logger.log(t + ': moved_amount already there'); return; }
+    const at = h.indexOf('notes') >= 0 ? h.indexOf('notes') + 1 : h.length + 1;   // 1-based column of notes
+    if (at <= h.length) sh.insertColumnBefore(at);
+    sh.getRange(1, at).setValue('moved_amount');
+    sh.getRange(2, at, Math.max(sh.getMaxRows() - 1, 1), 1).setNumberFormat('#,##0.00');
+    Logger.log(t + ': moved_amount added (column ' + at + ')');
+  }));
+}
+
 // earmarked = ₹ of the holding set aside for a goal (left out of the bands); the rest takes `role`.
 const ASSET_ROLES_HEADERS = ['id', 'asset_table', 'asset_id', 'role', 'earmarked', 'created_at'];
 
@@ -599,37 +635,37 @@ function setupAllSheets() {
 
     equity_funds_master_: vzMasterHeaders_('equity_funds'),
     equity_funds: vzHoldingHeaders_('equity_funds'),
-    equity_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'notes', 'created_at'],
+    equity_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'moved_amount', 'notes', 'created_at'],
 
     debt_hybrid_funds_master_: vzMasterHeaders_('debt_hybrid_funds'),
     debt_hybrid_funds: vzHoldingHeaders_('debt_hybrid_funds'),
-    debt_hybrid_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'notes', 'created_at'],
+    debt_hybrid_transactions: ['id', 'source_ref', 'fund_id', 'txn_type', 'txn_date', 'units', 'nav', 'amount', 'moved_amount', 'notes', 'created_at'],
 
     indian_equity_stocks_assets_master_: vzMasterHeaders_('indian_equity_stocks_assets'),
     indian_equity_stocks_assets: vzHoldingHeaders_('indian_equity_stocks_assets'),
-    indian_equity_stocks_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_share', 'amount', 'notes', 'created_at'],
+    indian_equity_stocks_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_share', 'amount', 'moved_amount', 'notes', 'created_at'],
 
     // ── US Equity (IBKR) — wire-aware stream (additive) ──────────────────────
     us_wires: ['id', 'account_id', 'wire_date', 'payment_reference', 'inr_principal', 'commission', 'gst', 'correspondent_charge', 'inr_debited', 'usd_sent', 'usd_received', 'effective_rate', 'actual_rate', 'status', 'notes', 'created_at'],
     us_repatriations: ['id', 'account_id', 'repat_date', 'usd_withdrawn', 'ibkr_withdrawal_fee', 'correspondent_charge', 'inr_received', 'effective_rate_back', 'actual_rate_back', 'status', 'notes', 'created_at'],
     us_equity_assets_master_: vzMasterHeaders_('us_equity_assets'),
     us_equity_assets: vzHoldingHeaders_('us_equity_assets'),
-    us_equity_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_share_usd', 'usd_amount', 'wire_id', 'inr_cost_basis', 'realized_pnl_usd', 'notes', 'created_at'],
+    us_equity_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_share_usd', 'usd_amount', 'wire_id', 'inr_cost_basis', 'realized_pnl_usd', 'moved_amount', 'notes', 'created_at'],
     us_income: ['id', 'account_id', 'income_type', 'income_date', 'usd_amount', 'notes', 'created_at'],
 
     precious_metal_etf_assets_master_: vzMasterHeaders_('precious_metal_etf_assets'),
     precious_metal_etf_assets: vzHoldingHeaders_('precious_metal_etf_assets'),
-    precious_metal_etf_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_unit', 'amount', 'notes', 'created_at'],
+    precious_metal_etf_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'units', 'price_per_unit', 'amount', 'moved_amount', 'notes', 'created_at'],
 
     precious_metal_physical_assets: ['id', 'account_id', 'subcategory_id', 'name', 'metal_type', 'form', 'is_active', 'created_at'],
-    precious_metal_physical_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_unit', 'amount', 'notes', 'created_at'],
+    precious_metal_physical_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_unit', 'amount', 'moved_amount', 'notes', 'created_at'],
 
     crypto_assets_master_: vzMasterHeaders_('crypto_assets'),
     crypto_assets: vzHoldingHeaders_('crypto_assets'),
-    crypto_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_usd', 'amount_usd', 'conv_rate', 'amount_inr', 'notes', 'created_at'],
+    crypto_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_usd', 'amount_usd', 'conv_rate', 'amount_inr', 'moved_amount', 'notes', 'created_at'],
 
     real_estate_assets: ['id', 'account_id', 'subcategory_id', 'name', 'location', 'unit_of_measure', 'is_active', 'created_at'],
-    real_estate_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_unit', 'registration_cost', 'other_expenses', 'notes', 'created_at'],
+    real_estate_transactions: ['id', 'asset_id', 'txn_type', 'txn_date', 'quantity', 'price_per_unit', 'registration_cost', 'other_expenses', 'moved_amount', 'notes', 'created_at'],
 
     manual_prices: ['id', 'asset_type', 'asset_id', 'price_per_unit', 'price_date', 'created_at'],
 

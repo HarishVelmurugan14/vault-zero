@@ -2225,3 +2225,4 @@ td.alloc-warn, .alloc-warn b { color: var(--warning); }
   .basic-bar-track { height: 56px; }
   .basic-bar-label { font-size: 9.5px; }
 }
+.basic-moved { color: var(--text-sub); }

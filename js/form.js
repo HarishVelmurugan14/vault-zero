@@ -403,7 +403,7 @@ function renderTxnRow(txn, stream, editMode = false) {
 
     stream.txnFields.forEach(f => {
       if (f.readonly) return;
-      if (stream.usEquity && f.id !== 'notes') return;   // US: cost basis + wire come from the log form — delete & re-log to change
+      if (stream.usEquity && f.id !== 'notes' && f.id !== 'moved_amount') return;   // US: cost basis + wire come from the log form — delete & re-log to change
       // A date comes back as an ISO timestamp; <input type="date"> needs yyyy-mm-dd (local day) or it blanks.
       const raw = txn[f.id] ?? '';                       // keep a stored 0 (bonus shares) — not blank
       const group = renderField(f, f.type === 'date' && raw ? localYMD(raw) : raw);
@@ -413,7 +413,8 @@ function renderTxnRow(txn, stream, editMode = false) {
         input.addEventListener('input', () => {
           row.dataset.dirty = 'true';
           row.classList.add('dirty');
-          autoComputeRow(stream.txnFields, row);
+          // Moved / Notes never touch the stored amount (units × NAV would overwrite an imported amount).
+          if (f.id !== 'moved_amount' && f.id !== 'notes') autoComputeRow(stream.txnFields, row);
         });
       }
       row.appendChild(group);
@@ -879,6 +880,7 @@ function buildUsTxnBody(body, stream, assetId) {
   body.appendChild(renderField({ id: 'us-units', label: 'Units', type: 'number', step: '0.000001', required: true }));
   body.appendChild(renderField({ id: 'us-price', label: 'Price / Share ($)', type: 'number', step: '0.0001', required: true }));
   body.appendChild(renderField({ id: 'us-usd', label: 'USD Amount ($)', type: 'number', step: '0.01', readonly: true }));
+  body.appendChild(renderField(Object.assign({}, MOVED_FIELD_USD, { id: 'us-moved' })));
   body.appendChild(renderField({ id: 'us-notes', label: 'Notes', type: 'text' }));
 
   const btn = document.createElement('button');
@@ -904,12 +906,15 @@ async function submitUsTxn(stream, assetId, body, btn) {
   const units   = parseFloat(body.querySelector('#field-us-units').value);
   const price   = parseFloat(body.querySelector('#field-us-price').value);
   const notes   = body.querySelector('#field-us-notes').value;
+  const movedRaw = body.querySelector('#field-us-moved').value.trim();
+  const moved   = movedRaw === '' ? '' : parseFloat(movedRaw);
 
   if (!txnDate)            { showToast('Select a date', 'error'); return; }
   if (txnDate > localYMD(new Date(Date.now() + 86400000))) { showToast('The date is in the future', 'error'); return; }
   if (!units || units <= 0) { showToast('Enter valid units', 'error'); return; }
   if (!price || price <= 0) { showToast('Enter a valid price', 'error'); return; }
   const usdAmount = Math.round(units * price * 100) / 100;
+  if (moved !== '' && !(moved >= 0 && moved <= usdAmount + 0.005)) { showToast('Moved ($) must be between 0 and the USD amount', 'error'); return; }
 
   const row = {
     [stream.assetIdCol]: assetId,
@@ -918,6 +923,7 @@ async function submitUsTxn(stream, assetId, body, btn) {
     units,
     price_per_share_usd: price,
     usd_amount: usdAmount,
+    moved_amount: moved,
     notes,
   };
 
@@ -945,7 +951,7 @@ async function submitUsTxn(stream, assetId, body, btn) {
     requestDone(body);
     _insightsCache = null; if (typeof invalidateSnapshots === 'function') invalidateSnapshots(); _holdingsAllRows = null; LSC.clear('insights', 'holdings');
     showToast('Transaction saved!');
-    ['#field-us-units', '#field-us-price', '#field-us-usd', '#field-us-notes'].forEach(s => { body.querySelector(s).value = ''; });
+    ['#field-us-units', '#field-us-price', '#field-us-usd', '#field-us-moved', '#field-us-notes'].forEach(s => { body.querySelector(s).value = ''; });
   } catch (err) {
     showToast('Failed: ' + err.message, 'error');
   } finally {

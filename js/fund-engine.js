@@ -1955,35 +1955,45 @@ function computeBasicGroup(all, today) {
     first: firsts[0] || '', days: firsts[0] ? daysApart(firsts[0], today) : 0,
     xirr: flowing.length ? x.xirr : null, xirrFrom: flowing.length ? x.from : '',
     vs: compared.length ? { gap: compared.reduce((s, l) => s + l.vs.gap, 0), valueE: compared.reduce((s, l) => s + l.vs.valueE, 0),
-                            twinE: compared.reduce((s, l) => s + l.vs.twinE, 0), label: labels.length === 1 ? labels[0] : 'each one\'s own yardstick' } : null,
+                            twinE: compared.reduce((s, l) => s + l.vs.twinE, 0), label: labels.length === 1 ? labels[0] : 'market' } : null,
     compared: compared.length, comparable: leaves.filter(l => l.yard).length, count: leaves.length,
     hasStatic: leaves.some(l => l.static), unpriced: leaves.filter(l => l.unpriced).length,
   };
 }
 
-// Money put in / taken out per calendar month, over the last `n` months ending with today's.
-// positions' purchases / sales, plus EPF contributions / withdrawals (statics with entries:
-// [{ key, name, cat, sub, account, entries: [{ d, inr }] }], + in, − out; interest left out).
-//   → { months: ['yyyy-mm' oldest first], total: { m: { in, out } }, leaves: [{ key, name, cat, sub, account, by: { m: { in, out } } }] }
+// Money in / out per calendar month, over the last `n` months ending with today's, split into:
+//   in       new money: the part of each purchase not marked Moved (SIP instalments, one-off amounts), EPF contributions
+//   movedIn  the Moved part of purchases (money that came from another holding: a switch, an STP step)
+//   movedOut the Moved part of sales (money that went on to another holding)
+//   out      taken out: the rest of each sale, EPF withdrawals
+// The Moved part is what you entered on the transaction (moved_amount, ₹; capped at its amount).
+// ledgers: EPF [{ key, name, cat, sub, account, entries: [{ d, inr }] }] (+ in, − out; interest left out).
+//   → { months: ['yyyy-mm' oldest first], total: { m: { in, movedIn, movedOut, out } },
+//       leaves: [{ key, name, cat, sub, account, by: { m: { in, movedIn, movedOut, out } } }] }
 function computeBasicMonthly(positions, ledgers, today, n = 12) {
   const months = [];
   for (let i = n - 1; i >= 0; i--) months.push(monthShift(today.slice(0, 7), -i));
   const inRange = new Set(months);
-  const total = {}; months.forEach(m => { total[m] = { in: 0, out: 0 }; });
+  const zero = () => ({ in: 0, movedIn: 0, movedOut: 0, out: 0 });
+  const total = {}; months.forEach(m => { total[m] = zero(); });
   const leaves = [];
-  const add = (leaf, m, inr) => {
-    if (!inRange.has(m) || !inr) return;
-    const cell = leaf.by[m] = leaf.by[m] || { in: 0, out: 0 };
-    if (inr > 0) { cell.in += inr; total[m].in += inr; } else { cell.out += -inr; total[m].out += -inr; }
+  const add = (leaf, m, field, inr) => {
+    if (!inRange.has(m) || !(inr > 0.005)) return;
+    (leaf.by[m] = leaf.by[m] || zero())[field] += inr;
+    total[m][field] += inr;
   };
   positions.forEach(pos => {
     const leaf = { key: pos.key, name: pos.name, cat: pos.cat, sub: pos.sub, account: pos.account, by: {} };
-    pos.txns.forEach(t => add(leaf, String(t.d).slice(0, 7), t.buy ? t.inr : -t.inr));
+    pos.txns.forEach(t => {
+      const m = String(t.d).slice(0, 7), mv = Math.min(Math.max(0, t.moved || 0), Math.max(0, t.inr));
+      add(leaf, m, t.buy ? 'movedIn' : 'movedOut', mv);
+      add(leaf, m, t.buy ? 'in' : 'out', t.inr - mv);
+    });
     if (Object.keys(leaf.by).length) leaves.push(leaf);
   });
   (ledgers || []).forEach(s => {
     const leaf = { key: s.key, name: s.name, cat: s.cat, sub: s.sub || 0, account: s.account, by: {} };
-    (s.entries || []).forEach(e => add(leaf, String(e.d).slice(0, 7), e.inr));
+    (s.entries || []).forEach(e => add(leaf, String(e.d).slice(0, 7), e.inr > 0 ? 'in' : 'out', Math.abs(e.inr)));
     if (Object.keys(leaf.by).length) leaves.push(leaf);
   });
   return { months, total, leaves };

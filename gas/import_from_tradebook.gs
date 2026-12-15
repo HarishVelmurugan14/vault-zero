@@ -104,18 +104,26 @@ function importTradebook() {
   importTradebookForAccount(accountId);
 }
 
-// Core importer for a given VaultZero account.
+// Core importer for a given VaultZero account: reads the tradebook, then asks which rows were moves
+// (vzImportOrAsk_) and writes them.
 function importTradebookForAccount(accountId) {
+  const parsed = tbParse_(accountId);
+  if (parsed.error) { notify_(parsed.error); return; }
+  vzImportOrAsk_('tradebook', accountId, parsed);
+}
+
+// The tradebook tab → { acct, eq, debt, skipped } (rows queued for the upsert), or { error }.
+function tbParse_(accountId) {
   const dataSS = vaultDataSpreadsheet_();
   const acct   = resolveAccountMaps_(accountId, dataSS);
-  if (!acct) { notify_('Unknown account ' + accountId + '. Choose one of: ' + accountOptions_() + '\n(Add new accounts to ACCOUNT_MAPS in import_from_tradebook.gs.)'); return; }
+  if (!acct) return { error: 'Unknown account ' + accountId + '. Choose one of: ' + accountOptions_() + '\n(Add new accounts to ACCOUNT_MAPS in import_from_tradebook.gs.)' };
 
   const srcSS       = vaultSpreadsheet_();
   const tradebookSh = srcSS.getSheetByName('Tradebook') || srcSS.getSheetByName('Sheet1');
-  if (!tradebookSh) { notify_('Paste the tradebook CSV into a "Tradebook" or "Sheet1" tab, then run again.'); return; }
+  if (!tradebookSh) return { error: 'Paste the tradebook CSV into a "Tradebook" or "Sheet1" tab, then run again.' };
 
   const rawData = tradebookSh.getDataRange().getValues();
-  if (rawData.length < 2) { notify_('Tradebook sheet is empty.'); return; }
+  if (rawData.length < 2) return { error: 'Tradebook sheet is empty.' };
   const srcTz = srcSS.getSpreadsheetTimeZone();
 
   const headerRow = rawData[0].map(c => String(c).trim().toLowerCase());
@@ -129,10 +137,7 @@ function importTradebookForAccount(accountId) {
     price:   headerRow.indexOf('price'),
     orderId: headerRow.indexOf('order_id'),
   };
-  if (C.isin === -1 || C.date === -1 || C.orderId === -1) {
-    notify_('Could not find required columns (isin, trade_date, order_id).');
-    return;
-  }
+  if (C.isin === -1 || C.date === -1 || C.orderId === -1) return { error: 'Could not find required columns (isin, trade_date, order_id).' };
 
   // Account-scoped source_ref so the same order id can live under multiple accounts.
   // Account 1 keeps the raw order_id (matches existing Self rows).
@@ -167,29 +172,19 @@ function importTradebookForAccount(accountId) {
     const eqFund = acct.equity[isin];
     if (eqFund) {
       managed.fund_id = eqFund.id;
-      pushUpsert(eq, eqFund.id, managed, dateMs);
+      pushUpsert(eq, eqFund.id, managed, dateMs, '', eqFund.name);
       continue;
     }
     const debtFund = acct.debt[isin];
     if (debtFund) {
       managed.fund_id = debtFund.id;
-      pushUpsert(debt, debtFund.id, managed, dateMs);
+      pushUpsert(debt, debtFund.id, managed, dateMs, '', debtFund.name);
       continue;
     }
     skipped.push({ line: i + 1, symbol, isin, reason: acct.unmappedReason(isin) });
   }
 
-  const eqRes   = vzApiUpsert_('equity_transactions', eq);
-  const debtRes = vzApiUpsert_('debt_hybrid_transactions', debt);
-
-  const skipLines = skipped.length
-    ? '\n\nSkipped:\n' + skipped.slice(0, 8).map(s => `• Line ${s.line}: ${s.symbol} — ${s.reason}`).join('\n') +
-      (skipped.length > 8 ? `\n… and ${skipped.length - 8} more` : '')
-    : '';
-  notify_(
-    `✅  Done — ${acct.name} (account ${accountId})\n\nequity_transactions\n  Inserted : ${eqRes.inserted}   Updated : ${eqRes.updated}\n\n` +
-    `debt_hybrid_transactions\n  Inserted : ${debtRes.inserted}   Updated : ${debtRes.updated}\n\nSkipped : ${skipped.length}` + skipLines
-  );
+  return { acct, eq, debt, skipped: skipped.map(s => ({ line: s.line, label: s.symbol || s.isin, reason: s.reason })) };
 }
 
 // ── Account resolution (shared with import_from_coin.gs) ───────────────────────
@@ -291,9 +286,134 @@ function accountOptions_() {
 
 // Queue one row for the VaultZero upsert. `fields` are written on insert AND update;
 // `onInsert` only on insert (so notes typed later in VaultZero are never overwritten).
-function pushUpsert(list, fundId, managed, dateMs, notes) {
-  list.push({ dateMs, fundId, fields: managed, onInsert: { notes: notes || '' } });
+// name: the fund's name, shown in the "mark moves" window (not sent).
+function pushUpsert(list, fundId, managed, dateMs, notes, name) {
+  list.push({ dateMs, fundId, name: name || '', fields: managed, onInsert: { notes: notes || '' } });
 }
+
+// ── Moves (switch / STP): asked once per import ───────────────────────────────
+// A tradebook / Coin file has only buys and sells. Before writing, a window lists every row of
+// the import with a "Moved ₹" box: the part of that buy or sale that only moved between funds
+// (a switch, or a step of an STP — fund A → a debt fund → fund C). Empty = normal (a buy is new
+// money, a sale is taken out). Rows already in VaultZero show the value saved before, so a
+// re-import keeps it. VaultZero's Insights → Basic → Money put in reads it (moved_amount).
+// Without a spreadsheet UI (a trigger) the import runs straight away and keeps saved values.
+
+function vzImportOrAsk_(kind, accountId, parsed) {
+  const saved = vzSavedMoves_();
+  let ui = null;
+  try { ui = SpreadsheetApp.getUi(); } catch (e) { /* no UI */ }
+  const items = parsed.eq.concat(parsed.debt);
+  if (!ui || !items.length) { notify_(vzFinishImport_(kind, accountId, parsed, saved)); return; }
+  const rows = items.slice().sort((a, b) => a.dateMs - b.dateMs).map(it => ({
+    ref: String(it.fields.source_ref), date: it.fields.txn_date, name: it.name || ('fund ' + it.fundId),
+    type: it.fields.txn_type, amount: it.fields.amount,
+    moved: saved[String(it.fields.source_ref)] === undefined ? '' : saved[String(it.fields.source_ref)] }));
+  const t = HtmlService.createTemplate(VZ_MOVES_HTML_);
+  t.data = JSON.stringify({ kind, accountId, name: parsed.acct.name, rows, skipped: parsed.skipped.length }).replace(/</g, '\\u003c');
+  ui.showModalDialog(t.evaluate().setWidth(820).setHeight(600), 'Import — ' + parsed.acct.name + ': mark moves');
+  Logger.log('Opened the "mark moves" window in the spreadsheet tab — fill it there and press Import.');
+}
+
+// Called by the window's Import button: reads the file again and writes it with the moves entered.
+function importWithMoves(kind, accountId, moves) {
+  const parsed = kind === 'coin' ? coinParse_(accountId) : tbParse_(accountId);
+  if (parsed.error) return parsed.error;
+  // A row the window did not show (the sheet changed meanwhile) keeps the value saved before.
+  return vzFinishImport_(kind, accountId, parsed, Object.assign(vzSavedMoves_(), moves || {}));
+}
+
+// Writes the queued rows with moved_amount from `moves` (source_ref → ₹ or '') → the summary text.
+function vzFinishImport_(kind, accountId, p, moves) {
+  [p.eq, p.debt].forEach(list => list.forEach(it => {
+    const v = moves[String(it.fields.source_ref)];
+    const n = v === undefined || v === null || String(v).trim() === '' ? '' : Number(v);
+    if (n !== '' && !(n >= 0)) throw new Error('Moved for ' + it.name + ' (' + it.fields.txn_date + ') must be a number ≥ 0');
+    it.fields.moved_amount = n === '' ? '' : Math.min(n, Number(it.fields.amount) || n);
+  }));
+  const eqRes   = vzApiUpsert_('equity_transactions', p.eq);
+  const debtRes = vzApiUpsert_('debt_hybrid_transactions', p.debt);
+  const marked  = p.eq.concat(p.debt).filter(it => it.fields.moved_amount !== '').length;
+  const skipLines = p.skipped.length
+    ? '\n\nSkipped:\n' + p.skipped.slice(0, 8).map(s => `• Line ${s.line}: ${s.label} — ${s.reason}`).join('\n') +
+      (p.skipped.length > 8 ? `\n… and ${p.skipped.length - 8} more` : '')
+    : '';
+  return `✅  Done — ${p.acct.name} (account ${accountId}, ${kind === 'coin' ? 'Coin' : 'tradebook'})\n\nequity_transactions\n  Inserted : ${eqRes.inserted}   Updated : ${eqRes.updated}\n\n` +
+    `debt_hybrid_transactions\n  Inserted : ${debtRes.inserted}   Updated : ${debtRes.updated}\n\nMarked as moves : ${marked}\nSkipped : ${p.skipped.length}` + skipLines;
+}
+
+// source_ref → moved_amount already saved in VaultZero (read-only), so a re-import keeps it.
+function vzSavedMoves_() {
+  const out = {};
+  try {
+    const ss = vaultDataSpreadsheet_();
+    ['equity_transactions', 'debt_hybrid_transactions'].forEach(t => {
+      const sh = ss.getSheetByName(t);
+      if (!sh || sh.getLastRow() < 2) return;
+      const v = sh.getDataRange().getValues(), h = v[0].map(x => String(x).trim());
+      const iRef = h.indexOf('source_ref'), iMv = h.indexOf('moved_amount');
+      if (iRef < 0 || iMv < 0) return;
+      v.slice(1).forEach(r => { if (String(r[iRef]).trim() !== '' && r[iMv] !== '' && r[iMv] !== null) out[String(r[iRef]).trim()] = Number(r[iMv]); });
+    });
+  } catch (e) { Logger.log('Could not read saved moves: ' + e.message); }
+  return out;
+}
+
+const VZ_MOVES_HTML_ = `<!doctype html><html><head><base target="_top"><meta charset="utf-8">
+<style>
+  body { font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #1f2937; margin: 0; padding: 14px 16px; }
+  p { margin: 0 0 10px; color: #4b5563; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 6px 8px; border-bottom: 1px solid #e5e7eb; text-align: left; vertical-align: middle; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: #6b7280; position: sticky; top: 0; background: #fff; }
+  td.num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .sell { color: #b91c1c; font-weight: 600; } .buy { color: #15803d; font-weight: 600; }
+  input { width: 110px; padding: 5px 6px; border: 1px solid #d1d5db; border-radius: 6px; font: inherit; text-align: right; }
+  button { font: inherit; border-radius: 6px; cursor: pointer; }
+  .all { border: 1px solid #d1d5db; background: #f9fafb; padding: 4px 8px; margin-left: 4px; }
+  .wrap { max-height: 420px; overflow: auto; border: 1px solid #e5e7eb; border-radius: 8px; }
+  .bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; align-items: center; }
+  .go { background: #2563eb; color: #fff; border: none; padding: 8px 18px; font-weight: 600; }
+  .go:disabled { background: #93c5fd; cursor: default; }
+  .cancel { background: #fff; border: 1px solid #d1d5db; padding: 8px 14px; }
+  #msg { white-space: pre-wrap; margin-top: 10px; }
+</style></head><body>
+<p>Fill <b>Moved ₹</b> only for rows where money went from one fund to another (a switch, or a step of an STP).
+Leave it empty for a normal buy (new money) or sale (money you took out). Example: sold ₹1,00,000 of A and put ₹80,000 into a debt fund
+→ type 80000 on the sale of A and 80000 on the debt-fund buy.</p>
+<div class="wrap"><table><thead><tr><th>Date</th><th>Fund</th><th>Type</th><th style="text-align:right">Amount ₹</th><th>Moved ₹</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<div id="msg"></div>
+<div class="bar"><span id="count" style="color:#6b7280;margin-right:auto"></span>
+  <button class="cancel" onclick="google.script.host.close()">Cancel</button>
+  <button class="go" id="go">Import</button></div>
+<script>
+  const D = <?!= data ?>;
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const fmt = n => Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  document.getElementById('rows').innerHTML = D.rows.map((r, i) => '<tr><td>' + esc(r.date) + '</td><td>' + esc(r.name) + '</td>' +
+    '<td class="' + (r.type === 'Sell' ? 'sell' : 'buy') + '">' + esc(r.type) + '</td><td class="num">' + fmt(r.amount) + '</td>' +
+    '<td><input type="text" inputmode="decimal" data-i="' + i + '" value="' + (r.moved === '' ? '' : esc(r.moved)) + '" aria-label="Moved for ' + esc(r.name) + ' ' + esc(r.date) + '">' +
+    '<button class="all" data-i="' + i + '" type="button">All</button></td></tr>').join('');
+  const count = () => { const n = [...document.querySelectorAll('input')].filter(x => x.value !== '').length;
+    document.getElementById('count').textContent = D.rows.length + ' rows · ' + n + ' marked as moves' + (D.skipped ? ' · ' + D.skipped + ' skipped (listed after import)' : ''); };
+  document.querySelectorAll('.all').forEach(b => b.onclick = () => { const r = D.rows[b.dataset.i]; document.querySelector('input[data-i="' + b.dataset.i + '"]').value = r.amount; count(); });
+  document.querySelectorAll('input').forEach(x => x.oninput = count);
+  count();
+  document.getElementById('go').onclick = () => {
+    const moves = {}; let bad = '';
+    document.querySelectorAll('input').forEach(x => { const r = D.rows[x.dataset.i]; const v = x.value.replace(/[,\s₹]/g, '');
+      if (v !== '' && (!/^\d+(\.\d+)?$/.test(v) || Number(v) > Number(r.amount) + 0.005)) bad = bad || (r.name + ' ' + r.date + ': Moved must be a number between 0 and ' + fmt(r.amount));
+      moves[r.ref] = v; });
+    if (bad) { document.getElementById('msg').textContent = '⚠ ' + bad; return; }
+    document.getElementById('msg').textContent = '';
+    const go = document.getElementById('go'); go.disabled = true; go.textContent = 'Importing…';
+    google.script.run
+      .withSuccessHandler(t => { document.getElementById('msg').textContent = t; go.textContent = 'Done'; document.querySelector('.cancel').textContent = 'Close'; })
+      .withFailureHandler(e => { document.getElementById('msg').textContent = '⚠ ' + e.message; go.disabled = false; go.textContent = 'Import'; })
+      .importWithMoves(D.kind, D.accountId, moves);
+  };
+</script></body></html>`;
 
 // VaultZero web app (same URL as js/config.js). Writes go through it — never directly.
 const VZ_API_URL = 'https://script.google.com/macros/s/AKfycbwv8qssFUIA0aUDSDCrQ1CBWbVHM-Y0nFMO5ViruYshTJFJXuxYfu240Vb8MRsrIVPO/exec';

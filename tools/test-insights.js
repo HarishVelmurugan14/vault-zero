@@ -814,7 +814,7 @@ function testBasic() {
   check(G.xirr > Gheld.xirr && G.invested === Gheld.invested && G.value === Gheld.value,
         'basic: a closed holding\'s profit counts in the group XIRR, not in invested / value', [G.xirr, Gheld.xirr]);
   check(Math.abs(G.invested - (2100 + 1000 + 1000 + 800000 + 50000)) < 1e-6 && Math.abs(G.value - (1425 + 1200 + 1100 + 867200 + 50000)) < 1e-6, 'basic: group sums everything', [G.invested, G.value]);
-  check(G.compared === 2 && G.comparable === 3 && G.vs.label === 'each one\'s own yardstick' && Math.abs(G.vs.gap - (sc.vs.gap + debt.vs.gap)) < 1e-6,
+  check(G.compared === 2 && G.comparable === 3 && G.vs.label === 'market' && Math.abs(G.vs.gap - (sc.vs.gap + debt.vs.gap)) < 1e-6,
         'basic: group gap = sum over holdings with a comparison; mixed label', G.vs);
   check(G.first === '2025-01-10' && G.xirr !== null, 'basic: group held-for and XIRR from its oldest holding', [G.first, G.xirr]);
   const funds = run(`computeBasicGroup(${JSON.stringify([sc])}, '2026-12-15')`);
@@ -839,6 +839,31 @@ function testBasic() {
   check(!M.leaves.some(l => l.key === 'crypto_assets|1'), 'basic: months outside the window are left out');
   const late = run(`computeBasicMonthly(${JSON.stringify([pos('equity_funds|3', 'X', 1, 1, [T('2026-03-02', true, 1, 500), T('2026-03-20', false, 1, 700)])])}, [], '2026-12-15')`);
   check(late.total['2026-03'].in === 500 && late.total['2026-03'].out === 700, 'basic: a sale shows under taken out, not netted', late.total['2026-03']);
+
+  // Moved (₹) entered on the transactions — the user's case: ₹1L out of A, ₹80k of it into an ultra
+  // short fund (₹20k spent); then every month ₹20k out of the fund, ₹13k into B + ₹5k into C (₹2k spent);
+  // plus SIPs of ₹10k into B and E.
+  const TM = (d, buy, inr, moved) => ({ d, buy, qty: 1, usd: 0, inr, moved });
+  const M2 = ['2026-08', '2026-09', '2026-10'];
+  const A2 = pos('equity_funds|21', 'A', 1, 1, [TM('2026-07-01', true, 200000, 0), TM('2026-07-10', false, 100000, 80000)]);
+  const UST = pos('debt_hybrid_funds|22', 'Ultra short', 5, 1, [TM('2026-07-11', true, 80000, 80000)].concat(M2.map(m => TM(m + '-03', false, 20000, 18000))));
+  const B2 = pos('equity_funds|22', 'B', 1, 1, M2.flatMap(m => [TM(m + '-05', true, 13000, 13000), TM(m + '-05', true, 10000, 0)]));
+  const C2 = pos('equity_funds|23', 'C', 1, 1, M2.map(m => TM(m + '-05', true, 5000, 5000)));
+  const E2 = pos('equity_funds|25', 'E', 1, 1, M2.map(m => TM(m + '-01', true, 10000, 0)));
+  const P = run(`computeBasicMonthly(${JSON.stringify([A2, UST, B2, C2, E2])}, [], '2026-12-15')`);
+  check(P.total['2026-07'].in === 200000 && P.total['2026-07'].movedIn === 80000 && P.total['2026-07'].movedOut === 80000 && P.total['2026-07'].out === 20000,
+        'basic: ₹1L out of A with ₹80k marked moved → ₹80k moved, ₹20k taken out', P.total['2026-07']);
+  check(M2.every(m => P.total[m].in === 20000 && P.total[m].movedIn === 18000 && P.total[m].movedOut === 18000 && P.total[m].out === 2000),
+        'basic: monthly ₹20k out of the fund, ₹18k marked moved → ₹18k moved, ₹2k taken out; new money = the SIPs', M2.map(m => P.total[m]));
+  const leafOf = k => P.leaves.find(l => l.key === k);
+  check(leafOf('equity_funds|22').by['2026-08'].movedIn === 13000 && leafOf('equity_funds|22').by['2026-08'].in === 10000,
+        'basic: one fund can have moved money and a SIP in the same month', leafOf('equity_funds|22').by['2026-08']);
+  // Nothing marked → a purchase is new money and a sale is taken out (no guessing from dates).
+  const plain = run(`computeBasicMonthly(${JSON.stringify([pos('equity_funds|26', 'F', 1, 1, [TM('2026-05-01', false, 6000, 0), TM('2026-05-02', true, 6000, 0)])])}, [], '2026-12-15')`);
+  check(plain.total['2026-05'].in === 6000 && plain.total['2026-05'].out === 6000 && plain.total['2026-05'].movedIn === 0,
+        'basic: unmarked transactions are never treated as moves', plain.total['2026-05']);
+  const over = run(`computeBasicMonthly(${JSON.stringify([pos('equity_funds|27', 'G', 1, 1, [TM('2026-06-01', true, 5000, 9000)])])}, [], '2026-12-15')`);
+  check(over.total['2026-06'].movedIn === 5000 && over.total['2026-06'].in === 0, 'basic: Moved above the amount is capped at the amount', over.total['2026-06']);
 }
 
 // ── Allocation bands ──────────────────────────────────────────────────────────

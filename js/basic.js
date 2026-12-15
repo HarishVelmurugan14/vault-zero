@@ -1,6 +1,6 @@
 // Insights → Basic: "is it going well?" in a few numbers, for everything you hold.
 //   1. Returns: invested, value, gain, absolute %, held for, XIRR and the same money in each
-//      holding's own yardstick — by category → subcategory → holding (tap a row to open it).
+//      holding's own market (its index, or an FD for debt funds) — by category → subcategory → holding (tap a row to open it).
 //   2. Money put in by month: the last 12 months; pick a month to see where it went.
 // Engine: computeBasicLeaves / computeBasicGroup / computeBasicMonthly (js/fund-engine.js).
 // Everything else lives under Insights → Advanced.
@@ -86,7 +86,7 @@ async function drawBasic(rawData) {
   const ret = computeBasicLeaves(positions, statics, snapEnd, series, today);
   const monthly = computeBasicMonthly(positions, ledgers, today);
   if (!BASIC_UI.month || monthly.months.indexOf(BASIC_UI.month) < 0) {
-    const withMoney = monthly.months.filter(m => monthly.total[m].in > 0 || monthly.total[m].out > 0);
+    const withMoney = monthly.months.filter(m => monthly.total[m].in > 0 || monthly.total[m].movedIn > 0 || monthly.total[m].movedOut > 0 || monthly.total[m].out > 0);
     BASIC_UI.month = monthly.total[monthly.months[monthly.months.length - 1]].in > 0 || !withMoney.length
       ? monthly.months[monthly.months.length - 1] : withMoney[withMoney.length - 1];
   }
@@ -169,7 +169,7 @@ function basicVsText(g, leaf) {
   if (g.vs) {
     const part = !leaf && g.compared < g.comparable ? ` <span class="attr-muted">(${g.compared} of ${g.comparable})</span>` : '';
     const raw = g.vs.label || (leaf && leaf.yard ? leaf.yard.label : '');
-    const label = raw === 'each one\'s own yardstick' ? 'own yardsticks' : raw;
+    const label = raw;
     return `<span class="${fsTone(g.vs.gap, 0)}">${fmtRupees(g.vs.gap, true)}</span> <span class="basic-vs-label">vs ${snapEsc(label)}</span>${part}`;
   }
   const why = leaf ? leaf.vsWhy : (g.hasStatic && !g.comparable ? 'numbers only' : '—');
@@ -206,19 +206,19 @@ function buildBasicReturns(m) {
       ${posTile('Gain', fmtRupees(total.gain, true), total.absPct === null ? '' : `${fmtPct(total.absPct)} on what you put in`, fsTone(total.gain, 0))}
       ${total.xirr !== null ? posTile('XIRR', fmtPct(total.xirr), 'your yearly return', fsTone(total.xirr * 100))
                             : posTile('XIRR', '—', total.xirrFrom ? `from ${fmtDay(total.xirrFrom)}` : '')}
-      ${total.vs ? posTile('vs yardsticks', `${total.vs.gap >= 0 ? 'Ahead' : 'Behind'} ${fmtRupees(Math.abs(total.vs.gap))}`,
-                          `same money in each one's yardstick · ${asOf}`, fsTone(total.vs.gap, 0))
-                 : posTile('vs yardsticks', '—', m.snapError ? 'snapshots unavailable' : m.benchError ? 'index values unavailable'
+      ${total.vs ? posTile('vs market', `${total.vs.gap >= 0 ? 'Ahead' : 'Behind'} ${fmtRupees(Math.abs(total.vs.gap))}`,
+                          `than the same money in the index / FD · ${asOf}`, fsTone(total.vs.gap, 0))
+                 : posTile('vs market', '—', m.snapError ? 'snapshots unavailable' : m.benchError ? 'index values unavailable'
                                                  : ret.asOf ? 'no comparison yet' : 'needs a snapshot')}
       ${posTile('Booked from sales', fmtRupees(ret.booked, true), 'profit already taken', fsTone(ret.booked, 0))}
     </div>`;
   const notes = [];
-  if (m.snapError) notes.push(`Snapshots unavailable (${snapEsc(m.snapError)}) — the yardstick column needs them.`);
+  if (m.snapError) notes.push(`Snapshots unavailable (${snapEsc(m.snapError)}) — the vs market column needs them.`);
   if (m.benchError) notes.push(`Index values unavailable (${snapEsc(m.benchError)}).`);
   return fsCard('Returns', `${tiles}
     <div class="report-table-wrap"><table class="report-table basic-table">
       <thead><tr><th>Holding</th><th>Invested</th><th>Value</th><th>Gain</th><th>Abs %</th><th>Held for</th><th>XIRR</th>
-        <th>vs yardstick${asOf ? ` <span class="attr-muted">${snapEsc(asOf)}</span>` : ''}</th></tr></thead>
+        <th>vs market${asOf ? ` <span class="attr-muted">${snapEsc(asOf)}</span>` : ''}</th></tr></thead>
       <tbody>${body}
         <tr class="total-row"><td>Total</td>${money(total.invested)}${money(total.value)}${money(total.gain, true)}
           <td class="${fsTone(total.absPct === null ? null : total.absPct * 100)}">${total.absPct === null ? '—' : fmtPct(total.absPct)}</td>
@@ -226,63 +226,77 @@ function buildBasicReturns(m) {
           <td class="basic-vs">${basicVsText(total, null)}</td></tr>
       </tbody></table></div>
     <div class="fs-foot">Tap a category to open it. Invested = the cost of what you hold now (as on Holdings); Gain and Abs % are
-      on that. XIRR counts when each rupee went in and appears once the first purchase is a year old. vs yardstick = the same
-      money on the same days in the holding's own yardstick, both valued at the last snapshot${asOf ? ` (${snapEsc(asOf)})` : ''};
+      on that. XIRR counts when each rupee went in and appears once the first purchase is a year old. vs market = how your
+      holding did against the same money put on the same days into its market, both valued at the last snapshot${asOf ? ` (${snapEsc(asOf)})` : ''};
       + = your holdings are worth more, − = less:
       funds and stocks → their index, US → S&amp;P 500 / Nasdaq 100, gold / silver → their price, crypto → Bitcoin,
       land → Nifty 50, debt funds → FD at ${(BASIC_FD_RATE * 100).toFixed(2)}%. EPF and bank: numbers only.${notes.length ? '<br>' + notes.join(' ') : ''}</div>`,
     'basic-returns', 'basic_returns',
     `In all: ${fmtRupees(total.invested)} in what you hold, worth ${fmtRupees(total.value)} (${fmtRupees(total.gain, true)}, ${fmtPct(total.absPct)}).` +
     (total.xirr !== null ? ` XIRR ${fmtPct(total.xirr)} a year.` : '') +
-    (total.vs ? ` The same money in each yardstick would be ${fmtRupees(total.vs.twinE)} at the last snapshot vs your ${fmtRupees(total.vs.valueE)}.` : ''));
+    (total.vs ? ` The same money in the index / FD would be ${fmtRupees(total.vs.twinE)} at the last snapshot vs your ${fmtRupees(total.vs.valueE)}.` : ''));
 }
 
 function buildBasicMonthly(m) {
   const mo = m.monthly;
   const sel = BASIC_UI.month;
+  const zero = { in: 0, movedIn: 0, movedOut: 0, out: 0 };
+  const movedOf = c => Math.max(c.movedIn, c.movedOut);
   const max = Math.max(1, ...mo.months.map(k => mo.total[k].in));
   const bars = mo.months.map(k => {
     const t = mo.total[k];
     const h = t.in > 0 ? Math.max(4, Math.round((t.in / max) * 100)) : 0;
+    const extra = (movedOf(t) ? `, moved between holdings ${fmtRupees(movedOf(t))}` : '') + (t.out ? `, taken out ${fmtRupees(t.out)}` : '');
     return `<button type="button" class="basic-bar${k === sel ? ' active' : ''}" data-month="${k}" aria-pressed="${k === sel}"
-        aria-label="${snapEsc(fmtMonth(k))}: put in ${fmtRupees(t.in)}${t.out ? ', taken out ' + fmtRupees(t.out) : ''}"
-        title="${snapEsc(fmtMonth(k))}: ${fmtRupees(t.in)} in${t.out ? ' · ' + fmtRupees(t.out) + ' out' : ''}">
+        aria-label="${snapEsc(fmtMonth(k))}: new money ${fmtRupees(t.in)}${extra}" title="${snapEsc(fmtMonth(k))}: new money ${fmtRupees(t.in)}${extra}">
       <span class="basic-bar-track"><span class="basic-bar-fill${t.in > 0 ? '' : ' empty'}" style="height:${h}%"></span></span>
       <span class="basic-bar-label">${snapEsc(fmtMonth(k).split(' ')[0])}</span>
     </button>`;
   }).join('');
   const active = mo.leaves.filter(l => l.by[sel]).map(l => Object.assign({}, l, { cell: l.by[sel] }));
-  const rows = basicTree(active, (a, b) => b.cell.in - a.cell.in || b.cell.out - a.cell.out);
-  const sumOf = list => list.reduce((x, l) => ({ in: x.in + l.cell.in, out: x.out + l.cell.out }), { in: 0, out: 0 });
+  const rows = basicTree(active, (a, b) => b.cell.in - a.cell.in || movedOf(b.cell) - movedOf(a.cell) || b.cell.out - a.cell.out);
+  const sumOf = list => list.reduce((x, l) => ({ in: x.in + l.cell.in, movedIn: x.movedIn + l.cell.movedIn,
+                                                movedOut: x.movedOut + l.cell.movedOut, out: x.out + l.cell.out }), Object.assign({}, zero));
+  // Moved: + into this row, − out of it; a group whose moves stayed inside it shows "within".
+  const movedText = c => {
+    const net = c.movedIn - c.movedOut;
+    if (!(c.movedIn > 0.5) && !(c.movedOut > 0.5)) return '—';
+    if (Math.abs(net) < 0.5) return `<span class="attr-muted">${fmtRupees(c.movedIn)} within</span>`;
+    return `<span class="basic-moved">${fmtRupees(net, true)}</span>`;
+  };
   const body = rows.map(r => {
-    const s = sumOf(r.leaves);
+    const c = sumOf(r.leaves);
     const kids = !r.leaf;
     const open = BASIC_UI.monthOpen.has(r.key);
     return `<tr class="basic-row basic-l${r.level}${kids ? ' basic-group' : ''}" data-key="${snapEsc(r.key)}" data-parent="${snapEsc(r.parent)}"
         ${basicVisible(r, rows, BASIC_UI.monthOpen) ? '' : 'hidden'}>
       <td>${kids ? basicToggle(r.label, open) : snapEsc(r.label)}</td>
-      <td>${s.in ? fmtRupees(s.in) : '—'}</td><td>${s.out ? fmtRupees(s.out) : '—'}</td>
+      <td>${c.in > 0.5 ? fmtRupees(c.in) : '—'}</td><td>${movedText(c)}</td><td>${c.out > 0.5 ? fmtRupees(c.out) : '—'}</td>
     </tr>`;
   }).join('');
-  const t = mo.total[sel] || { in: 0, out: 0 };
+  const t = mo.total[sel] || zero;
   const months12 = mo.months.map(k => mo.total[k].in);
   const avg = months12.reduce((x, v) => x + v, 0) / months12.length;
   const table = active.length
     ? `<div class="report-table-wrap"><table class="report-table basic-table basic-month-table" data-tree="month">
-        <thead><tr><th>${snapEsc(fmtMonth(sel))}</th><th>Put in</th><th>Taken out</th></tr></thead>
-        <tbody>${body}<tr class="total-row"><td>Total</td><td>${fmtRupees(t.in)}</td><td>${t.out ? fmtRupees(t.out) : '—'}</td></tr></tbody>
+        <thead><tr><th>${snapEsc(fmtMonth(sel))}</th><th>New money</th><th>Moved</th><th>Taken out</th></tr></thead>
+        <tbody>${body}<tr class="total-row"><td>Total</td><td>${fmtRupees(t.in)}</td>
+          <td>${movedOf(t) > 0.5 ? fmtRupees(movedOf(t)) : '—'}</td><td>${t.out > 0.5 ? fmtRupees(t.out) : '—'}</td></tr></tbody>
       </table></div>`
-    : `<p class="chart-empty">Nothing put in or taken out in ${snapEsc(fmtMonth(sel))}.</p>`;
+    : `<p class="chart-empty">No money in, out or moved in ${snapEsc(fmtMonth(sel))}.</p>`;
   return fsCard('Money put in, by month', `
     <div class="basic-bars" role="group" aria-label="Pick a month">${bars}</div>
-    <div class="basic-month-sum">${snapEsc(fmtMonth(sel))}: put in <strong>${fmtRupees(t.in)}</strong>${t.out ? ` · taken out <strong>${fmtRupees(t.out)}</strong>` : ''}
-      <span class="attr-muted"> · 12-month average put in ${fmtRupees(avg)}</span></div>
+    <div class="basic-month-sum">${snapEsc(fmtMonth(sel))}: new money <strong>${fmtRupees(t.in)}</strong>${movedOf(t) > 0.5 ? ` · moved between holdings <strong>${fmtRupees(movedOf(t))}</strong>` : ''}${t.out > 0.5 ? ` · taken out <strong>${fmtRupees(t.out)}</strong>` : ''}
+      <span class="attr-muted"> · 12-month average new money ${fmtRupees(avg)}</span></div>
     ${table}
-    <div class="fs-foot">Every purchase counts in the month of its date (one-off amounts as well as SIPs); sales show
-      separately under Taken out. EPF: contributions in, withdrawals out (interest is not money you put in). US: ₹ at the
-      rate you paid, sales at the rate on the sale day. Under All accounts, every account adds up. Tap a bar to pick a month, a category to open it.</div>`,
+    <div class="fs-foot">New money = purchases paid from outside (SIP instalments and one-off amounts) and EPF contributions.
+      Moved = the part of a purchase or sale you marked Moved (₹) when logging or importing it — a switch, or each step of an
+      STP (A → debt fund → C): + into that holding, − out of it. It is the same money changing place, so it is not new money.
+      Taken out = the rest of a sale (it left your investments), EPF withdrawals. Bars show new money only. US: ₹ at the rate
+      you paid, sales at the rate on the sale day; their Moved box is in $. Under All accounts, every account adds up.
+      Tap a bar to pick a month, a category to open it.</div>`,
     'basic-monthly', 'basic_monthly',
-    `${fmtMonth(sel)}: ${fmtRupees(t.in)} put in${t.out ? `, ${fmtRupees(t.out)} taken out` : ''}. Over the last 12 months ${fmtRupees(avg)} a month on average.`);
+    `${fmtMonth(sel)}: ${fmtRupees(t.in)} new money${movedOf(t) > 0.5 ? `, ${fmtRupees(movedOf(t))} moved between holdings` : ''}${t.out > 0.5 ? `, ${fmtRupees(t.out)} taken out` : ''}. Over the last 12 months ${fmtRupees(avg)} of new money a month on average.`);
 }
 
 // ── Interaction ───────────────────────────────────────────────────────────────

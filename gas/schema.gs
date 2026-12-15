@@ -274,6 +274,7 @@ function vzTxn_(fkCol, parent, txnTypes, opts) {
     fk:      Object.assign({ [fkCol]: parent }, opts.fk || {}),
     enums:   { txn_type: txnTypes },
     dates:   ['txn_date'],
+    nonNegative: ['moved_amount'],   // ₹ of it that only moved between holdings (switch / STP step); blank = none
     unique:  opts.sourceRef ? [['source_ref']] : [],
   };
 }
@@ -449,6 +450,9 @@ function vzValidateRow_(ctx, table, row, selfId) {
   });
   (spec.dates || []).forEach(c => {
     if (!vzBlank_(val(c)) && !vzIsDate_(val(c))) errs.push(c + ' = "' + val(c) + '" — must be a real date (yyyy-mm-dd)');
+  });
+  (spec.nonNegative || []).forEach(c => {
+    if (!vzBlank_(val(c)) && !(isFinite(Number(val(c))) && Number(val(c)) >= 0)) errs.push(c + ' = "' + val(c) + '" — must be a number ≥ 0 (or blank)');
   });
 
   Object.keys(spec.fk || {}).forEach(c => {

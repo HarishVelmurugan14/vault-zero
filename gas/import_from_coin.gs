@@ -50,16 +50,23 @@ function importFromCoin() {
 
 // Core importer for a given VaultZero account.
 function importFromCoinForAccount(accountId) {
+  const parsed = coinParse_(accountId);
+  if (parsed.error) { notify_(parsed.error); return; }
+  vzImportOrAsk_('coin', accountId, parsed);     // asks which rows were moves (import_from_tradebook.gs)
+}
+
+// Sheet1 (a Coin order-history CSV) → { acct, eq, debt, skipped }, or { error }.
+function coinParse_(accountId) {
   const dataSS = vaultDataSpreadsheet_();
   const acct   = resolveAccountMaps_(accountId, dataSS);
-  if (!acct) { notify_('Unknown account ' + accountId + '. Choose one of: ' + accountOptions_() + '\n(Add new accounts to ACCOUNT_MAPS in import_from_tradebook.gs.)'); return; }
+  if (!acct) return { error: 'Unknown account ' + accountId + '. Choose one of: ' + accountOptions_() + '\n(Add new accounts to ACCOUNT_MAPS in import_from_tradebook.gs.)' };
 
   const srcSS    = vaultSpreadsheet_();
   const sourceSh = srcSS.getSheetByName('Sheet1');
-  if (!sourceSh) { notify_('Sheet "Sheet1" not found.\nPaste your Coin CSV there, then run again.'); return; }
+  if (!sourceSh) return { error: 'Sheet "Sheet1" not found.\nPaste your Coin CSV there, then run again.' };
 
   const rawData = sourceSh.getDataRange().getValues();
-  if (rawData.length < 2) { notify_('Sheet1 is empty — paste your Coin CSV first.'); return; }
+  if (rawData.length < 2) return { error: 'Sheet1 is empty — paste your Coin CSV first.' };
   const srcTz = srcSS.getSpreadsheetTimeZone();
 
   const h = rawData[0].map(c => String(c).trim().toLowerCase());
@@ -75,10 +82,7 @@ function importFromCoinForAccount(accountId) {
     orderId: h.indexOf('exchange_order_id'),
     remarks: h.indexOf('remarks'),
   };
-  if (C.isin === -1 || C.orderId === -1 || C.date === -1) {
-    notify_('Required columns not found (isin, exchange_order_id, trade_date).');
-    return;
-  }
+  if (C.isin === -1 || C.orderId === -1 || C.date === -1) return { error: 'Required columns not found (isin, exchange_order_id, trade_date).' };
 
   // Account-scoped source_ref so the same order id can live under multiple accounts.
   // Account 1 keeps the raw exchange_order_id (matches existing Self rows).
@@ -118,29 +122,19 @@ function importFromCoinForAccount(accountId) {
     const eqFund = acct.equity[isin];
     if (eqFund) {
       managed.fund_id = eqFund.id;
-      pushUpsert(eq, eqFund.id, managed, dateMs, remarks);
+      pushUpsert(eq, eqFund.id, managed, dateMs, remarks, eqFund.name);
       continue;
     }
     const debtFund = acct.debt[isin];
     if (debtFund) {
       managed.fund_id = debtFund.id;
-      pushUpsert(debt, debtFund.id, managed, dateMs, remarks);
+      pushUpsert(debt, debtFund.id, managed, dateMs, remarks, debtFund.name);
       continue;
     }
     skipped.push({ line: i + 1, scheme: row[C.scheme], isin, reason: acct.unmappedReason(isin) });
   }
 
-  const eqRes   = vzApiUpsert_('equity_transactions', eq);
-  const debtRes = vzApiUpsert_('debt_hybrid_transactions', debt);
-
-  const skipLines = skipped.length
-    ? '\n\nSkipped:\n' + skipped.slice(0, 8).map(s => `• Line ${s.line}: ${s.scheme || s.isin} — ${s.reason}`).join('\n') +
-      (skipped.length > 8 ? `\n… and ${skipped.length - 8} more` : '')
-    : '';
-  notify_(
-    `✅  Done — ${acct.name} (account ${accountId})\n\nequity_transactions\n  Inserted : ${eqRes.inserted}   Updated : ${eqRes.updated}\n\n` +
-    `debt_hybrid_transactions\n  Inserted : ${debtRes.inserted}   Updated : ${debtRes.updated}\n\nSkipped : ${skipped.length}` + skipLines
-  );
+  return { acct, eq, debt, skipped: skipped.map(s => ({ line: s.line, label: s.scheme || s.isin, reason: s.reason })) };
 }
 
 // Coin uses DD/MM/YYYY; VaultZero stores YYYY-MM-DD

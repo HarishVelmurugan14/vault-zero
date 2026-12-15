@@ -70,12 +70,14 @@ function buildPositionInputs(rawData, inAccount = a => ACCOUNTS.matches(a.accoun
       const txns = entry.txns.filter(t => String(t[stream.assetIdCol]) === id).map(t => {
         const buy = String(t.txn_type).toUpperCase() === 'BUY';
         const d = localYMD(t.txn_date);
+        const moved = Math.max(0, parseFloat(t.moved_amount || 0) || 0);     // ₹ that only changed place (Basic)
         if (stream.usEquity) {
           const usd = parseFloat(t.usd_amount || 0);
           const rate = !buy && usSellRate ? usSellRate(d) || usRate : usRate;
-          return { d, buy, qty: parseFloat(t.units || 0), usd, inr: buy ? parseFloat(t[stream.costBasisCol] || 0) : usd * rate };
+          const inr = buy ? parseFloat(t[stream.costBasisCol] || 0) : usd * rate;
+          return { d, buy, qty: parseFloat(t.units || 0), usd, inr, moved: usd > 0 ? moved * inr / usd : 0 };   // US: Moved is in $
         }
-        return { d, buy, qty: getQtyVal(t), usd: 0, inr: getAmtINR(stream, t) };
+        return { d, buy, qty: getQtyVal(t), usd: 0, inr: getAmtINR(stream, t), moved };
       }).filter(t => t.d);
       if (!txns.length) return;
       let price = 0;

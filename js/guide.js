@@ -9,15 +9,15 @@
 const GUIDE = {
   basic_returns: {
     title: 'Returns (Basic)',
-    what: 'For everything you hold, by category → subcategory → holding: what you put in, what it is worth, the gain, how long you have held it, your yearly return (XIRR) and how the same money would have done in a simple yardstick.',
-    how: 'Invested = the cost of the units you hold now (average cost, as on Holdings); Gain = value − invested; Abs % = gain ÷ invested. Held for = since the first purchase of what you hold now. XIRR = the yearly rate that turns every rupee you put in (on its own date) and took out into today\'s value — shown once the first purchase is a year old. Yardstick = the same rupees on the same days put into: the matching index for funds and stocks, S&P 500 / Nasdaq 100 for US, the gold or silver price for metals, Bitcoin for crypto, Nifty 50 for land, an FD at 6.25% a year for debt funds; both sides valued at the last snapshot. EPF shows its numbers only; bank its balance. Booked from sales = profit already taken when units were sold.',
-    read: 'Ahead = your holdings are worth more than the same money in the yardstick would be; behind = less. Abs % ignores time; XIRR does not, so a newer holding can show a small Abs % but a fair XIRR. A category row adds up everything under it; its yardstick gap is the sum of its holdings\' gaps.',
+    what: 'For everything you hold, by category → subcategory → holding: what you put in, what it is worth, the gain, how long you have held it, your yearly return (XIRR) and whether you did better than the market (vs market).',
+    how: 'Invested = the cost of the units you hold now (average cost, as on Holdings); Gain = value − invested; Abs % = gain ÷ invested. Held for = since the first purchase of what you hold now. XIRR = the yearly rate that turns every rupee you put in (on its own date) and took out into today\'s value — shown once the first purchase is a year old. vs market = your holding against the same rupees on the same days put into its market: the matching index for funds and stocks, S&P 500 / Nasdaq 100 for US, the gold or silver price for metals, Bitcoin for crypto, Nifty 50 for land, an FD at 6.25% a year for debt funds; both sides valued at the last snapshot. EPF shows its numbers only; bank its balance. Booked from sales = profit already taken when units were sold.',
+    read: 'Ahead (+) = your holdings are worth more than the same money in the market would be; behind (−) = less. Abs % ignores time; XIRR does not, so a newer holding can show a small Abs % but a fair XIRR. A category row adds up everything under it; its vs market amount is the sum of its holdings\'.',
   },
   basic_monthly: {
     title: 'Money put in, by month',
-    what: 'How much you put in (and took out) in each of the last 12 months, and where it went: category → subcategory → holding.',
-    how: 'Every purchase counts in the month of its date — SIP instalments and one-off amounts alike; sales show under Taken out, not netted. EPF counts contributions in and withdrawals out; interest is left out because it is not money you put in. US amounts are in ₹ at the rate you paid. Under All accounts every account adds up.',
-    read: 'An empty or short bar is a month with less money in than usual; the 12-month average gives the usual level.',
+    what: 'How much new money you put in each of the last 12 months, how much you moved between holdings, and how much you took out — and where each went: category → subcategory → holding.',
+    how: 'New money = purchases paid from outside — SIP instalments and one-off amounts alike — plus EPF contributions. Moved = the part of a transaction you marked in its Moved (₹) box — when logging it, editing it in History, or in the box the tradebook / Coin import asks for: a switch, or each step of an STP (fund A → a debt fund → fund C, a little each month). That money only changes place, so it is not counted as new money. Taken out = the rest of a sale (it left your investments, e.g. spent), plus EPF withdrawals. Example: ₹1,00,000 out of A with ₹80,000 marked Moved → ₹80,000 moved, ₹20,000 taken out. EPF interest is left out because it is not money you put in. US amounts are in ₹ at the rate you paid (their Moved box is in $). Under All accounts every account adds up.',
+    read: 'The bars show new money only, so an STP or a switch never makes a month look bigger than what you actually added. An empty or short bar is a month with less new money than usual; the 12-month average gives the usual level.',
   },
   fund: {
     title: 'Fund headline',
@@ -321,7 +321,7 @@ const GUIDE_LESSONS = [
   {
     title: '0 · Basic',
     intro: [
-      'Basic answers one question: is it going well? It shows what you put in, what it is worth, your yearly return and how the same money would have done in a simple yardstick — for everything you hold, plus how much went in each month.',
+      'Basic answers one question: is it going well? It shows what you put in, what it is worth, your yearly return and whether you did better than the market — for everything you hold, plus how much went in each month.',
       'Everything else (factsheet, trends, attribution, positions, allocation, tax …) is under Advanced.',
     ],
     keys: ['basic_returns', 'basic_monthly'],

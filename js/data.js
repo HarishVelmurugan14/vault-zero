@@ -448,6 +448,19 @@ const STREAMS = {
 
 };
 
+// Moved (₹): the part of a purchase or sale that only changed place — a switch, or a step of an STP
+// (A → debt fund → C). Empty = all of it is new money (a purchase) / taken out (a sale). Units,
+// profit and tax ignore it: a move out is still a sale. Insights → Basic → Money put in reads it.
+const MOVED_FIELD = { id: 'moved_amount', label: 'Moved (₹)', type: 'number', step: '0.01',
+                      placeholder: 'empty = normal · part from / to another holding' };
+// US shares are in dollars everywhere you see them, so their box is in $ (converted at the row's own rate).
+const MOVED_FIELD_USD = Object.assign({}, MOVED_FIELD, { label: 'Moved ($)', placeholder: 'empty = normal · $ part from / to another holding' });
+Object.values(STREAMS).forEach(s => {
+  if (!s.txnTable || s.ledger || !Array.isArray(s.txnFields)) return;
+  const at = s.txnFields.findIndex(f => f.id === 'notes');
+  s.txnFields.splice(at < 0 ? s.txnFields.length : at, 0, s.usEquity ? MOVED_FIELD_USD : MOVED_FIELD);
+});
+
 // A sheet date as the calendar day 'yyyy-mm-dd'. The server sends days; older cached data has
 // UTC instants ('2026-10-31T18:30:00.000Z' = 1 Nov IST) — read those in local time, never cut them.
 function localYMD(v) {
